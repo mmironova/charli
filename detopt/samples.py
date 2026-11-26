@@ -25,10 +25,23 @@ EOS_SERVER = "root://eospublic.cern.ch"
 EOS_STDHEP_DIR = "/eos/experiment/fcc/ee/generation/stdhep/winter2023"
 
 
+# Truth-level missing-momentum filter (Z(nunu)H-like events). Visible system: stable,
+# non-neutrino particles with |cos theta| < COS_ACCEPTANCE. Keep events with recoil
+# mass of the visible system > MREC_MIN and |cos theta_visible| < COS_MAX. Looser than
+# the reconstructed nunu selection (m_rec > 40 GeV, |cos theta_jj| < 0.85); every
+# analysis stores the same truth quantities, so the looseness can be checked.
+MISSING_FILTER = {"COS_ACCEPTANCE": 0.995, "MREC_MIN": 25.0, "COS_MAX": 0.95}
+
+
+def passes_missing_filter(mrec, cos_theta):
+    """Works on floats and numpy arrays."""
+    return (mrec > MISSING_FILTER["MREC_MIN"]) & (abs(cos_theta) < MISSING_FILTER["COS_MAX"])
+
+
 @dataclass(frozen=True)
 class Sample:
     name: str
-    role: str  # "signal" or "background"
+    role: str  # "signal", "background", or "tagger" (tagger training/testing only, not in the fit)
     cross_section_pb: float  # unfiltered, from the winter2023 procDict
     source: str  # "stdhep" or "pythia8"
     # pythia8 only: keep events where exactly one of the two bosons with this
@@ -38,6 +51,15 @@ class Sample:
     # pythia8 only: Random:seed of chunk k is seed_base + k.
     seed_base: int | None = None
     note: str = ""
+    # pythia8 only: card name in cards/pythia (default: the sample name).
+    pythia_card: str | None = None
+    # pythia8 only: apply MISSING_FILTER at generation.
+    filter_missing: bool = False
+    # Name of the inclusive sample whose events passing this sample's filter are
+    # dropped in the analysis (this sample covers that region with more MC).
+    overlaps: str | None = None
+    # Events simulated per design = events_scale * n_events (more MC where it is needed).
+    events_scale: int = 1
 
     @property
     def eos_dir(self) -> str:
@@ -69,8 +91,16 @@ SAMPLES: tuple[Sample, ...] = (
            seed_base=230000, note="filtered: one Z -> qq, the other -> ll/tautau/nunu"),
     Sample("p8_ee_WW_ecm240", "background", 16.4385, "pythia8", filter_boson=24,
            seed_base=240000, note="filtered: one W -> qq', the other -> l nu (l = e, mu, tau)"),
+    Sample("p8_ee_WW_missing_ecm240", "background", 16.4385, "pythia8", filter_boson=24,
+           filter_missing=True, seed_base=620000, pythia_card="p8_ee_WW_ecm240",
+           overlaps="p8_ee_WW_ecm240", events_scale=4,
+           note="WW -> qq' l nu with MISSING_FILTER; replaces the passing events of p8_ee_WW_ecm240"),
     Sample("p8_ee_Zqq_ecm240", "background", 52.6539, "pythia8",
            seed_base=10000, note="Z/gamma* -> qq, unfiltered"),
+    Sample("p8_ee_Zqq_missing_ecm240", "background", 52.6539, "pythia8",
+           seed_base=520000, pythia_card="p8_ee_Zqq_ecm240", filter_missing=True,
+           overlaps="p8_ee_Zqq_ecm240",
+           note="Z/gamma* -> qq with MISSING_FILTER; replaces the passing events of p8_ee_Zqq_ecm240"),
     _wzp6("wzp6_ee_nuenueZ_ecm240", 0.033274, "background", "nunu channel"),
     # Z/gamma* -> ll (ll channel) and ZH with Z -> qq (here Z -> uu, dd only; nunu channel).
     _wzp6("wzp6_ee_ee_Mee_30_150_ecm240", 8.305, "background", "Z/gamma* -> ee, 30 < m_ee < 150 GeV"),
@@ -78,6 +108,11 @@ SAMPLES: tuple[Sample, ...] = (
     _wzp6("wzp6_ee_qqH_Hbb_ecm240", 0.03107, "background", "Z(uu, dd)H, H -> bb"),
     _wzp6("wzp6_ee_qqH_Hcc_ecm240", 0.001542, "background", "Z(uu, dd)H, H -> cc"),
     _wzp6("wzp6_ee_qqH_Hgg_ecm240", 0.004367, "background", "Z(uu, dd)H, H -> gg"),
+    # Light-quark Higgs decays: tagger training and testing only (in the fit they are
+    # part of the inclusive ZH samples).
+    _wzp6("wzp6_ee_nunuH_Hss_ecm240", 1.109e-05, "tagger"),
+    _wzp6("wzp6_ee_nunuH_Huu_ecm240", 4.158e-09, "tagger"),
+    _wzp6("wzp6_ee_nunuH_Hdd_ecm240", 9.702e-09, "tagger"),
 )
 
 BY_NAME = {s.name: s for s in SAMPLES}

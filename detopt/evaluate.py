@@ -43,7 +43,9 @@ def evaluate(
 
     if result_file.exists():
         cached = json.loads(result_file.read_text())
-        if cached["n_events"] == n_events and cached["seed"] == seed:
+        if (cached["n_events"] == n_events and cached["seed"] == seed
+                and cached.get("analysis_version") == analysis.SELECTION_VERSION
+                and cached.get("tagger") == tagger.description()):
             return cached
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -51,14 +53,17 @@ def evaluate(
 
     card = render_card(design, template, run_dir / "card.tcl")
     sim_files = simulate.simulate(card, run_dir, n_events, seed)
-    tagged = tagger.train_and_apply(sim_files, run_dir, seed)
-    histograms = analysis.make_histograms(tagged, run_dir)
+    ntuples = analysis.make_ntuples(sim_files, run_dir)
+    tagger.train_and_apply(ntuples, run_dir, seed)
+    histograms = analysis.make_histograms(run_dir)
     numbers = fit.expected_uncertainty(histograms)
 
     result = {
         "design": design.to_dict(),
         "hash": design.hash,
         "beyond_baseline": design.beyond_baseline,
+        "analysis_version": analysis.SELECTION_VERSION,
+        "tagger": tagger.description(),
         "n_events": n_events,
         "seed": seed,
         **numbers,

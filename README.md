@@ -22,7 +22,7 @@ run only with `--beyond-baseline` and are labelled `"beyond_baseline": true` in 
 | Design → Delphes card | `detopt/design.py` | working, tested |
 | Generator-level events, made once for all designs | `detopt/generate.py`, `detopt/samples.py` | working |
 | Generator files → Delphes → EDM4hep | `detopt/simulate.py` | working, tested |
-| Tagger, retrained per design | `detopt/tagger.py` | stock FCC model as a stand-in (unvalidated); retraining not written |
+| Tagger, retrained per design | `detopt/tagger.py` | working, tested (Deep Sets, b/c/light, CPU); stock FCC model optional |
 | Selection → categories → fit inputs | `detopt/analysis.py` | working, tested |
 | Fit inputs → σ(μ_cc) and its MC statistical error | `detopt/fit.py` | working, tested |
 | Orchestration and caching | `detopt/evaluate.py` | working, tested |
@@ -47,20 +47,24 @@ optimistic in a way the bootstrap cannot show.
 
 Deviations from the note:
 
-1. Tagger: stock ParticleNet model `IDEA_240_dolores_12_04_2023` (7 classes; very
-   likely, but not confirmed, the note's "more recent training"), run with Key4hep
-   2026-04-08 (EDM4hep 1.0, FCCAnalyses 0.12) instead of the 2023 software. The MC
-   primary vertex used for its inputs is our own (most common production vertex of
-   status-1 particles): FCCAnalyses looks for generator status 21, which Whizard
-   samples do not have. The time-of-flight input is missing and gluon tagging is
-   degraded. Not retrained per design. Results are labelled `"validated": false`.
-2. Z(ℓℓ)H categories: tagger-score categories (note Section 7.1.2, Table 13) instead
-   of the note's neural-network classifier, which also used kinematics and θℓℓ and
-   had 7 Higgs + 3 background categories with purity sub-categories.
+1. Tagger: our own Deep Sets tagger (`detopt/tagger.py`), retrained per design on that
+   design's simulation, with b, c and light outputs; the note uses ParticleNet-IDEA
+   (7 classes). The stock FCC model (`IDEA_240_dolores_12_04_2023`) is available with
+   `DETOPT_TAGGER=stock`, but it was trained on 2023 software: today's Delphes gives
+   about 3x worse z0 resolution with the same card, and FCCAnalyses 0.12 misreads the
+   time of flight, so its inputs are out of distribution (gluons look like b/c jets).
+   Both use our MC primary vertex (FCCAnalyses looks for generator status 21, which
+   Whizard samples do not have). The tagger trains on even-numbered generator events of
+   Z(νν)H with H → bb, cc, gg, ss, uu, dd; these events are not used in the analysis.
+2. Categories: from summed tagger scores (note Section 7.1.2, Table 13) in both
+   channels: B/C/light-like for our tagger (light edges = the note's G-like ones),
+   B/C/S/G-like for the stock one. The note's Z(ℓℓ)H analysis uses a neural-network
+   classifier with kinematics and θℓℓ and 7 Higgs + 3 background categories.
 3. Z(νν)H cuts: analysis II does not give its "kinematics & d_ij" cuts, so analysis I's
-   jet cuts are used (jet energies 45–105 / 20–70 GeV, more than 10 / 6 constituents,
-   cos Δφ < 0.999), plus |cos θ_jj| < 0.85 and the fit window 40 < m_rec < 145,
-   60 < m_jj < 150 GeV. Analysis II's lepton veto ("more than two leptons with
+   jet cuts are used as in its cutflow (Table 8: 15 < E_j1 < 105, 10 < E_j2 < 70 GeV,
+   |cos(φ_j1 − φ_j2)| < 0.999; the text of Section 6.1 instead says 45–105 / 20–70 GeV,
+   a constituent-count cut, and cos without the absolute value), plus |cos θ_jj| < 0.85
+   and the fit window 40 < m_rec < 145, 60 < m_jj < 150 GeV. Analysis II's lepton veto ("more than two leptons with
    p > 20 GeV") is read as at least one lepton with 20 < p < 100 GeV (orthogonal to ℓℓ).
 4. H → ss̄ is not fitted: it stays in the inclusive ZH samples with H → γγ, Zγ, μμ, ...
    as a fixed "H_other" process (SM yield). H → bb, cc, gg events in the inclusive
@@ -68,7 +72,10 @@ Deviations from the note:
 5. Samples: Z(uu/dd)H with H → bb, cc, gg only (the note's qqH background has all
    Z → qq and all Higgs decays); ZZ and WW are decay-filtered at generation
    (ZZ → qq + ℓℓ/ττ/νν, WW → qq + ℓν), so e.g. ZZ → ℓℓττ is missing from the ℓℓ
-   background.
+   background. Z/γ*→qq and WW have extra samples generated with a truth-level missing-momentum
+   filter (`samples.MISSING_FILTER`, efficiency ≈ 2.4% for Z→qq, 39% for WW → qqℓν;
+   4x the events for WW); they replace the events of the inclusive samples that pass the filter (`summary.json` checks how many selected events
+   of each process fail the filter).
 6. MC statistics: 100k events per sample, against tens to hundreds of millions for the
    note's backgrounds. Same binning as the note (ℓℓ: m_recoil 120–140 GeV in 0.25 GeV
    bins; νν: m_rec × m_jj in 5 × 1 GeV bins); to be coarsened if the MC error or the

@@ -55,7 +55,13 @@ OUTPUT_CONFIG = CARDS / "edm4hep_output_config.tcl"
 STDHEP_CHUNK_EVENTS = 10000
 
 # Generated (not accepted) events per Pythia8 chunk.
-PYTHIA_CHUNK_EVENTS = {True: 25000, False: 10000}  # keyed by "has a filter"
+PYTHIA_CHUNK_EVENTS = {"boson": 25000, "missing": 200000, "boson+missing": 100000, None: 10000}
+
+
+def _filter_kind(sample: Sample) -> str | None:
+    if sample.filter_boson is not None:
+        return "boson+missing" if sample.filter_missing else "boson"
+    return "missing" if sample.filter_missing else None
 
 def gen_root() -> Path:
     path = os.environ.get("DETOPT_GEN")
@@ -250,11 +256,11 @@ def _pythia_sigma_pb(log: Path) -> float | None:
 def generate_pythia_chunk(sample: Sample, k: int, root: Path) -> dict:
     """Generate chunk k of a Pythia8 sample (fixed seed), apply its filter."""
     sdir = sample_dir(sample, root)
-    n_gen = PYTHIA_CHUNK_EVENTS[sample.filter_boson is not None]
+    n_gen = PYTHIA_CHUNK_EVENTS[_filter_kind(sample)]
     seed = sample.seed_base + k
     cmd = sdir / f"chunk_{k:03d}.cmd"
     cmd.write_text(
-        (CARDS / "pythia" / f"{sample.name}.cmd").read_text()
+        (CARDS / "pythia" / f"{sample.pythia_card or sample.name}.cmd").read_text()
         + "\n! detopt/generate.py\n"
         + f"Main:numberOfEvents = {n_gen}\nRandom:setSeed = on\nRandom:seed = {seed}\n"
         + "Next:numberCount = 0\nNext:numberShowInfo = 0\n"
@@ -266,8 +272,17 @@ def generate_pythia_chunk(sample: Sample, k: int, root: Path) -> dict:
     _run(["DelphesPythia8", str(GENERATOR_ONLY_CARD), str(cmd), str(raw)], log)
     generated = root_entries(raw, "Delphes")
     out = sdir / f"chunk_{k:03d}.root"
-    if sample.filter_boson is not None:
-        accepted = int(_rootutil.run("filter", raw, out, sample.filter_boson))
+    if sample.filter_boson is not None or sample.filter_missing:
+        src = raw
+        if sample.filter_boson is not None:
+            mid = out.with_suffix(".boson.root") if sample.filter_missing else out
+            accepted = int(_rootutil.run("filter", src, mid, sample.filter_boson))
+            src = mid
+        if sample.filter_missing:
+            f = samples_module.MISSING_FILTER
+            accepted = int(_rootutil.run("filter_missing", src, out, f["COS_ACCEPTANCE"], f["MREC_MIN"], f["COS_MAX"]))
+            if src != raw:
+                src.unlink()
         raw.unlink()
     else:
         raw.replace(out)
@@ -324,7 +339,7 @@ def main() -> None:
     chosen = samples_module.get(args.samples)
     # stdhep downloads run side by side; Pythia8 chunks share the remaining workers.
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futures = {s.name: pool.submit(prepare, s, args.events_per_sample, None,
+        futures = {s.name: pool.submit(prepare, s, args.events_per_sample * s.events_scale, None,
                                        max(1, args.workers // 2)) for s in chosen}
         failed = []
         for name, fut in futures.items():

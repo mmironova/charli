@@ -57,6 +57,7 @@ def test_evaluate_runs_the_chain_once_and_then_uses_the_cache(tmp_path, monkeypa
     calls = []
 
     monkeypatch.setattr(simulate, "simulate", lambda *a: calls.append("sim") or [])
+    monkeypatch.setattr(analysis, "make_ntuples", lambda *a: calls.append("ntu") or [])
     monkeypatch.setattr(tagger, "train_and_apply", lambda *a: calls.append("tag") or [])
     monkeypatch.setattr(analysis, "make_histograms", lambda *a: calls.append("ana"))
     monkeypatch.setattr(
@@ -67,7 +68,7 @@ def test_evaluate_runs_the_chain_once_and_then_uses_the_cache(tmp_path, monkeypa
     first = evaluate(design, n_events=10, seed=1, template=template, root=tmp_path)
     second = evaluate(design, n_events=10, seed=1, template=template, root=tmp_path)
 
-    assert calls == ["sim", "tag", "ana", "fit"]
+    assert calls == ["sim", "ntu", "tag", "ana", "fit"]
     assert first == second
     assert first["sigma_mu_hcc"] == 0.02
     stored = json.loads((tmp_path / design.hash / "result.json").read_text())
@@ -127,6 +128,7 @@ def test_evaluate_runs_beyond_baseline_designs_only_when_allowed(tmp_path, monke
     template = tmp_path / "t.tcl"
     template.write_text(TEMPLATE)
     monkeypatch.setattr(simulate, "simulate", lambda *a: [])
+    monkeypatch.setattr(analysis, "make_ntuples", lambda *a: [])
     monkeypatch.setattr(tagger, "train_and_apply", lambda *a: [])
     monkeypatch.setattr(analysis, "make_histograms", lambda *a: None)
     monkeypatch.setattr(fit, "expected_uncertainty", lambda *a: {"sigma_mu_hcc": 0.02})

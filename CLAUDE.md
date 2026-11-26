@@ -19,8 +19,9 @@ Everything else serves that one command.
 - Larger runs (Slurm) work in `$DETOPT_SCRATCH_RUNS` (`$SCRATCH/detopt-runs`) and copy `result.json`, `design.json` and `card.tcl` back to `$DETOPT_RUNS/<design_hash>/`.
 - A design point is never recomputed: `evaluate` reads `result.json` if it exists.
 - Use common random seeds across design points so differences are not noise.
-- The tagger is retrained for every design point. Do not reuse a tagger across designs.
-  Until that exists, the stock FCC model is a stand-in (`DETOPT_TAGGER=stock`); results say so.
+- The tagger is retrained for every design point (`detopt/tagger.py`, default). Do not reuse a
+  tagger across designs. `DETOPT_TAGGER=stock` uses the stock FCC model, for comparisons only.
+- Tagger training events (even generator index in its training samples) never enter the analysis.
 - Do not change the pinned Key4hep release without saying so.
 
 ## Build order
