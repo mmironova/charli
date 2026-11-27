@@ -10,8 +10,9 @@ if [ "$KEY4HEP_RELEASE" = "SET-ME" ]; then
     exit 1
 fi
 
-# Only the repo: the host PYTHONPATH (other Python versions) must not leak into the container.
-export PYTHONPATH="$here"
+# Only the repo and $DETOPT_PYLIB (after it, so it cannot shadow repo modules): the host
+# PYTHONPATH (other Python versions) must not leak into the container.
+export PYTHONPATH="$here${DETOPT_PYLIB:+:$DETOPT_PYLIB}"
 
 # Key4hep's setup.sh reports errors (e.g. an unknown release) on stdout, so keep
 # its output quiet on success but show it if sourcing fails.

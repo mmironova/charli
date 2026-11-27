@@ -1,7 +1,9 @@
 """Jet-flavour tagger, retrained for every design point.
 
-Default (DETOPT_TAGGER=detopt): a small Deep Sets network with b, c and light
-(u, d, s, g) outputs, trained on this design's own simulation.
+Default (DETOPT_TAGGER=detopt): a small Deep Sets network with b, c, uds (Q), g and
+tau outputs, trained on this design's own simulation. The tau class keeps tau-lepton
+jets (from H -> tautau and W -> tau nu) out of the c-like categories; g and uds are
+separate so that H -> gg has its own categories, as in the note's analysis II.
 
 - Inputs per jet: up to N_TRACKS charged constituents, sorted by |3D impact-
   parameter significance|, each with TRACK_FEATURES (impact parameters d0, z0
@@ -38,21 +40,32 @@ from pathlib import Path
 import numpy as np
 
 # ----------------------------------------------------------------- configuration
-TAGGER_VERSION = 2
-CLASSES = ("B", "C", "L")
+TAGGER_VERSION = 4
+CLASSES = ("B", "C", "Q", "G", "TAU")  # Q = u, d, s
 TRAINING_SAMPLES = {
     "wzp6_ee_nunuH_Hbb_ecm240": "B",
     "wzp6_ee_nunuH_Hcc_ecm240": "C",
-    "wzp6_ee_nunuH_Hgg_ecm240": "L",
-    "wzp6_ee_nunuH_Hss_ecm240": "L",
-    "wzp6_ee_nunuH_Huu_ecm240": "L",
-    "wzp6_ee_nunuH_Hdd_ecm240": "L",
+    "wzp6_ee_nunuH_Hgg_ecm240": "G",
+    "wzp6_ee_nunuH_Hss_ecm240": "Q",
+    "wzp6_ee_nunuH_Huu_ecm240": "Q",
+    "wzp6_ee_nunuH_Hdd_ecm240": "Q",
+    "wzp6_ee_nunuH_Htautau_ecm240": "TAU",
 }
 TRAINING_CHANNEL = "nunu"
 N_TRACKS = 25
 TRACK_FEATURES = ("d0", "z0", "sigma_d0", "sigma_z0", "sip2d", "sip3d", "jetdist_sig",
                   "erel_log", "thetarel", "phirel")
 JET_FEATURES = ("e", "mass", "abs_cos_theta", "n_charged", "n_neutral")
+# Category purity edges (analysis.categorise) for this tagger, set per design at fixed
+# signal efficiencies: among true flavour-F training events (both jets of Z(nunu)H,
+# H -> F) whose largest summed score is F, the fraction below the low edge and the
+# fraction above the high edge. B and C: the splits the note's edges (Table 13) give
+# the stock tagger on our baseline simulation (B 10/58/32 %, C 18/64/18 %). The stock
+# tagger is mismatched for g and s jets in our simulation (99 % of its G-led H -> gg
+# events fall below the note's low G edge), so Q and G use the C split.
+PURITY_EFFICIENCIES = {"B": (0.10, 0.32), "C": (0.18, 0.18), "Q": (0.18, 0.18), "G": (0.18, 0.18)}
+MIN_EVENTS_FOR_EDGES = 20
+
 HYPER = {"epochs": 20, "batch": 1024, "lr": 1e-3, "phi": (64, 64, 64), "rho": (128, 64),
          "validation_fraction": 0.1, "threads": 16}
 
@@ -150,7 +163,7 @@ def description() -> dict:
             "validated": False,
             "note": "trained on 2023 software; z0 resolution and time of flight differ from today's simulation",
         }
-    return {"name": f"detopt Deep Sets b/c/light v{TAGGER_VERSION}", "retrained_per_design": True,
+    return {"name": f"detopt Deep Sets b/c/uds/g/tau v{TAGGER_VERSION}", "retrained_per_design": True,
             "validated": False, "inputs": list(TRACK_FEATURES) + list(JET_FEATURES)}
 
 
@@ -434,7 +447,7 @@ def train_and_apply(ntuple_files: list[Path], run_dir: Path, seed: int) -> list[
     out_dir.mkdir(parents=True, exist_ok=True)
     torch.save({"state_dict": model.state_dict(), "norm": norm, "hyper": HYPER,
                 "classes": CLASSES, "version": TAGGER_VERSION}, out_dir / "model.pt")
-    written = []
+    written, summed = [], {}
     for f, d in loaded.items():
         dest = score_path(run_dir, f)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -442,16 +455,44 @@ def train_and_apply(ntuple_files: list[Path], run_dir: Path, seed: int) -> list[
             np.savez(dest, **{f"j{k}_{c}": np.zeros(0, np.float32) for k in (1, 2) for c in CLASSES})
         else:
             s = predict(model, norm, d[0], d[1]).reshape(-1, 2, len(CLASSES))
+            is_train = training_mask(f.parent.name, offsets[ntuple_key(f)] + d[2])
+            if f in train_files:  # training events set the category edges (never analysed)
+                summed.setdefault(TRAINING_SAMPLES[f.parent.name], []).append(s[is_train].sum(1))
             # training events get no scores (NaN): they must not be used downstream
-            s[training_mask(f.parent.name, offsets[ntuple_key(f)] + d[2])] = np.nan
+            s[is_train] = np.nan
             np.savez(dest, **{f"j{k + 1}_{c}": s[:, k, i] for k in range(2) for i, c in enumerate(CLASSES)})
         written.append(dest)
     info_path.write_text(json.dumps({
         "key": key, "description": description(), "training_jets": int(len(lab)),
+        "purity_edges": compute_purity_edges({k: np.concatenate(v) for k, v in summed.items()}),
+        "purity_efficiencies": PURITY_EFFICIENCIES,
         "training_files": [str(f) for f in train_files], "train_seconds": train_seconds,
         "history": history,
     }, indent=2))
     return written
+
+
+# ----------------------------------------------------------------- category edges
+def compute_purity_edges(summed: dict[str, np.ndarray]) -> dict[str, list[float]]:
+    """Purity edges per category flavour from summed scores K [n_events, len(CLASSES)]
+    of true-flavour events (keys: class labels). Flavours with too few events are left
+    out (analysis.PURITY_EDGES is used for them)."""
+    edges = {}
+    for flavour, (f_low, f_high) in PURITY_EFFICIENCIES.items():
+        k = np.asarray(summed.get(flavour, np.zeros((0, len(CLASSES)))))
+        if len(k) == 0:
+            continue
+        led = k[k.argmax(1) == CLASSES.index(flavour), CLASSES.index(flavour)]
+        if len(led) < MIN_EVENTS_FOR_EDGES:
+            continue
+        edges[flavour] = [float(np.quantile(led, f_low)), float(np.quantile(led, 1 - f_high))]
+    return edges
+
+
+def purity_edges(run_dir: Path) -> dict[str, list[float]]:
+    """The edges stored with this design's tagger (tagged/training.json)."""
+    info = Path(run_dir) / "tagged" / "training.json"
+    return json.loads(info.read_text()).get("purity_edges", {}) if info.exists() else {}
 
 
 # ----------------------------------------------------------------- performance

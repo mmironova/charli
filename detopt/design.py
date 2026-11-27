@@ -150,8 +150,16 @@ class Design:
         return asdict(self)
 
     @property
+    def run_name(self) -> str:
+        """Run directory name: the three parameters, then the first 6 characters of the
+        hash (so designs that round to the same name stay apart), e.g.
+        r13.70mm_mat0.330pctX0_res3.00um_1f58ca."""
+        return (f"r{self.inner_radius_mm:.2f}mm_mat{self.material_x0_percent:.3f}pctX0_"
+                f"res{self.hit_resolution_um:.2f}um_{self.hash[:6]}")
+
+    @property
     def hash(self) -> str:
-        """Stable identifier, used as the run directory name."""
+        """Stable identifier of the three parameters."""
         text = json.dumps(
             {k: round(float(v), 6) for k, v in self.to_dict().items()}, sort_keys=True
         )

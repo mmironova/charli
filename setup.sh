@@ -22,3 +22,7 @@ export DETOPT_SCRATCH_RUNS="${DETOPT_SCRATCH_RUNS:-${SCRATCH:+$SCRATCH/detopt-ru
 # On scratch: it is purged, but can be rebuilt exactly (fixed files and seeds);
 # manifests are also copied to $DETOPT_RUNS/_generator/.
 export DETOPT_GEN="${DETOPT_GEN:-${SCRATCH:+$SCRATCH/detopt-gen}}"
+
+# Extra Python packages for detopt/optimize.py (BoTorch), outside the repo. Install with:
+#   ./run.sh pip install --no-deps --target "$DETOPT_PYLIB" -r requirements-optimize.txt
+export DETOPT_PYLIB="${DETOPT_PYLIB:-/global/cfs/cdirs/atlas/mironova/detector_opt/pylib}"

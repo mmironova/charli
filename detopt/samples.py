@@ -108,11 +108,12 @@ SAMPLES: tuple[Sample, ...] = (
     _wzp6("wzp6_ee_qqH_Hbb_ecm240", 0.03107, "background", "Z(uu, dd)H, H -> bb"),
     _wzp6("wzp6_ee_qqH_Hcc_ecm240", 0.001542, "background", "Z(uu, dd)H, H -> cc"),
     _wzp6("wzp6_ee_qqH_Hgg_ecm240", 0.004367, "background", "Z(uu, dd)H, H -> gg"),
-    # Light-quark Higgs decays: tagger training and testing only (in the fit they are
-    # part of the inclusive ZH samples).
+    # Light-quark and tau Higgs decays: tagger training and testing only (in the fit they
+    # are part of the inclusive ZH samples).
     _wzp6("wzp6_ee_nunuH_Hss_ecm240", 1.109e-05, "tagger"),
     _wzp6("wzp6_ee_nunuH_Huu_ecm240", 4.158e-09, "tagger"),
     _wzp6("wzp6_ee_nunuH_Hdd_ecm240", 9.702e-09, "tagger"),
+    _wzp6("wzp6_ee_nunuH_Htautau_ecm240", 0.002897, "tagger"),
 )
 
 BY_NAME = {s.name: s for s in SAMPLES}

@@ -51,10 +51,13 @@ BINNING = {
     "nunu": {"m_rec": (40.0, 145.0, 21), "m_jj": (60.0, 150.0, 90)},
 }
 
-# Event categories: largest summed score, then purity (note Table 13). The stock tagger
-# gives B/C/S/G-like categories (as the note); the detopt tagger (b, c, light outputs)
-# gives B/C/L-like ones, with the light edges taken from the note's G-like ones.
-PURITY_EDGES = {"B": (1.1, 1.9), "C": (1.0, 1.8), "S": (1.1, 1.7), "G": (1.2, 1.5), "L": (1.2, 1.5)}
+# Event categories: largest summed score, then purity; events led by a class without
+# categories (tau, and u/d for the stock tagger) are not categorised. The stock tagger
+# gives B/C/S/G-like categories with the note's edges (Table 13, PURITY_EDGES); the
+# detopt tagger (b, c, uds, g, tau outputs) gives B/C/Q/G-like ones with edges set per
+# design at fixed signal efficiencies (tagger.PURITY_EFFICIENCIES). PURITY_EDGES["Q"]
+# (= the note's S edges) is only a fallback when a design has too few training events.
+PURITY_EDGES = {"B": (1.1, 1.9), "C": (1.0, 1.8), "S": (1.1, 1.7), "G": (1.2, 1.5), "Q": (1.1, 1.7)}
 PURITIES = ("low", "mid", "high")
 SCORE_CLASSES = ("G", "U", "S", "C", "B", "TAU", "D")  # stock model outputs
 FLAVOURS = ("B", "C", "S", "G")  # stock-tagger categories
@@ -66,7 +69,7 @@ def category_config() -> tuple[tuple[str, ...], tuple[str, ...]]:
 
     if tagger.mode() == "stock":
         return SCORE_CLASSES, FLAVOURS
-    return tagger.CLASSES, ("B", "C", "L")
+    return tagger.CLASSES, ("B", "C", "Q", "G")
 
 # Fit processes.
 POIS = ("H_bb", "H_cc", "H_gg", "H_WW", "H_ZZ", "H_tautau")
@@ -329,8 +332,18 @@ def _ntuple_worker(sim_file: Path, out_file: Path, channel: str, log: Path) -> d
 
 # --------------------------------------------------------------------------- stage 2
 
+def category_edges(run_dir: Path) -> dict[str, tuple[float, float]]:
+    """Purity edges of the active tagger for this design."""
+    from . import tagger  # noqa: PLC0415
+
+    if tagger.mode() == "stock":
+        return dict(PURITY_EDGES)
+    return {**PURITY_EDGES, **{k: tuple(v) for k, v in tagger.purity_edges(run_dir).items()}}
+
+
 def categorise(scores: dict[str, np.ndarray], classes: tuple[str, ...] = SCORE_CLASSES,
-               flavours: tuple[str, ...] = FLAVOURS) -> np.ndarray:
+               flavours: tuple[str, ...] = FLAVOURS,
+               edges: dict[str, tuple[float, float]] | None = None) -> np.ndarray:
     """Category index per event from summed jet scores K (note Section 7.1.2).
 
     flavour index * 3 + purity (low, mid, high); -1 if the largest summed score is a
@@ -341,7 +354,7 @@ def categorise(scores: dict[str, np.ndarray], classes: tuple[str, ...] = SCORE_C
     cat = np.full(stacked.shape[1], -1, dtype=np.int32)
     for f_index, flavour in enumerate(flavours):
         sel = winner == classes.index(flavour)
-        lo, hi = PURITY_EDGES[flavour]
+        lo, hi = (edges or PURITY_EDGES)[flavour]
         k = scores[flavour][sel]
         purity = np.where(k < lo, 0, np.where(k <= hi, 1, 2))
         cat[sel] = f_index * 3 + purity
@@ -452,6 +465,7 @@ def make_histograms(run_dir: Path) -> Path:
     manifest = json.loads((run_dir / "sim" / "manifest.json").read_text())
     cutflows = json.loads((run_dir / "ntuples" / "cutflows.json").read_text())
     classes, flavours = category_config()
+    edges = category_edges(run_dir)
     events_per_file = _events_per_sim_file(manifest, run_dir)
 
     offsets = tagger.segment_offsets(run_dir) if tagger.mode() != "stock" else {}
@@ -500,7 +514,7 @@ def make_histograms(run_dir: Path) -> Path:
         else:
             sc = dict(np.load(tagger.score_path(run_dir, p)))
         scores = {c: sc[f"j1_{c}"] + sc[f"j2_{c}"] for c in classes}
-        cat = categorise(scores, classes, flavours)
+        cat = categorise(scores, classes, flavours, edges)
         obs = ({"m_recoil": d["m_recoil"]} if channel == "ll"
                else {"m_rec": d["jj_mrec"], "m_jj": d["jj_mjj"]})
         b = fit_bin(channel, cat, obs)
@@ -545,6 +559,7 @@ def make_histograms(run_dir: Path) -> Path:
         "channel_bins": {ch: [channel_offset(ch), channel_offset(ch) + n_categories() * bins_per_category(ch)]
                          for ch in CHANNELS},
         "tagger": tagger.description(),
+        "purity_edges": {f: list(edges[f]) for f in flavours},
     }
     hists = run_dir / "hists"
     hists.mkdir(parents=True, exist_ok=True)

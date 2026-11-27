@@ -106,3 +106,16 @@ def test_filtered_sample_replaces_the_passing_region_of_the_inclusive_one():
     for s in filtered:
         assert s.filter_missing
         assert analysis.process_name(s.name, -1) == analysis.process_name(s.overlaps, -1)
+
+
+def test_detopt_tagger_gives_b_c_uds_g_categories_and_leaves_tau_uncategorised(monkeypatch):
+    monkeypatch.setenv("DETOPT_TAGGER", "detopt")
+    classes, flavours = analysis.category_config()
+    assert flavours == ("B", "C", "Q", "G") and "TAU" in classes
+    s = {c: np.zeros(3) for c in classes}
+    s["TAU"] = np.array([1.2, 0.0, 0.0])
+    s["C"] = np.array([0.6, 1.9, 0.0])
+    s["Q"] = np.array([0.0, 0.0, 1.2])
+    cat = analysis.categorise(s, classes, flavours)
+    # tau-led: no category; C-like high purity (edge 1.8); Q-like mid purity (note's S edges)
+    assert list(cat) == [-1, flavours.index("C") * 3 + 2, flavours.index("Q") * 3 + 1]

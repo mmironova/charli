@@ -12,6 +12,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import resource
+import time
 from pathlib import Path
 
 from . import analysis, fit, simulate, tagger
@@ -23,6 +25,41 @@ DEFAULT_TEMPLATE = REPO / "cards" / "idea_template.tcl"
 
 def runs_root() -> Path:
     return Path(os.environ.get("DETOPT_RUNS", REPO / "runs"))
+
+
+class _Clock:
+    """Wall time and CPU time (this process and its finished subprocesses) per stage.
+    Stages that come from cache cost almost nothing, so the cost of a design point is
+    only complete for a run from scratch."""
+
+    def __init__(self):
+        self.stages = {}
+
+    @staticmethod
+    def _cpu() -> float:
+        s, c = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
+        return s.ru_utime + s.ru_stime + c.ru_utime + c.ru_stime
+
+    def __call__(self, name, fn, *args):
+        wall, cpu = time.monotonic(), self._cpu()
+        out = fn(*args)
+        self.stages[name] = {"wall_s": round(time.monotonic() - wall, 1), "cpu_s": round(self._cpu() - cpu, 1)}
+        return out
+
+    def summary(self) -> dict:
+        return {
+            "stages": self.stages,
+            "wall_hours": round(sum(s["wall_s"] for s in self.stages.values()) / 3600, 3),
+            "cpu_hours": round(sum(s["cpu_s"] for s in self.stages.values()) / 3600, 2),
+            "gpu_hours": 0.0,
+            "workers": simulate.default_workers(),
+        }
+
+
+def run_name(design: Design, seed: int = 1) -> str:
+    """Run directory name: design.run_name, plus _seed<N> for seeds other than 1 (the
+    seed of every design point; other seeds are repeats that measure the noise)."""
+    return design.run_name if seed == 1 else f"{design.run_name}_seed{seed}"
 
 
 def evaluate(
@@ -38,7 +75,7 @@ def evaluate(
     A design outside design.BOUNDS is refused unless beyond_baseline is True.
     """
     design.check_allowed(beyond_baseline)
-    run_dir = (root or runs_root()) / design.hash
+    run_dir = (root or runs_root()) / run_name(design, seed)
     result_file = run_dir / "result.json"
 
     if result_file.exists():
@@ -52,21 +89,24 @@ def evaluate(
     (run_dir / "design.json").write_text(json.dumps(design.to_dict(), indent=2))
 
     card = render_card(design, template, run_dir / "card.tcl")
-    sim_files = simulate.simulate(card, run_dir, n_events, seed)
-    ntuples = analysis.make_ntuples(sim_files, run_dir)
-    tagger.train_and_apply(ntuples, run_dir, seed)
-    histograms = analysis.make_histograms(run_dir)
-    numbers = fit.expected_uncertainty(histograms)
+    clock = _Clock()
+    sim_files = clock("simulate", simulate.simulate, card, run_dir, n_events, seed)
+    ntuples = clock("ntuples", analysis.make_ntuples, sim_files, run_dir)
+    clock("tagger", tagger.train_and_apply, ntuples, run_dir, seed)
+    histograms = clock("histograms", analysis.make_histograms, run_dir)
+    numbers = clock("fit", fit.expected_uncertainty, histograms)
 
     result = {
         "design": design.to_dict(),
         "hash": design.hash,
+        "run_name": run_name(design, seed),
         "beyond_baseline": design.beyond_baseline,
         "analysis_version": analysis.SELECTION_VERSION,
         "tagger": tagger.description(),
         "n_events": n_events,
         "seed": seed,
         **numbers,
+        "cost": clock.summary(),
     }
     result_file.write_text(json.dumps(result, indent=2))
     return result

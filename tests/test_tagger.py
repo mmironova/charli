@@ -65,3 +65,18 @@ def test_training_is_deterministic_learns_and_is_fast(monkeypatch):
     assert np.allclose(s1.sum(1), 1, atol=1e-5)
     assert (s1.argmax(1) == test_labels).mean() > 0.8
     assert elapsed < 60
+
+
+def test_purity_edges_sit_at_the_fixed_signal_efficiencies():
+    rng = np.random.default_rng(3)
+    n = 20000
+    k = np.zeros((n, len(tagger.CLASSES)))
+    c = tagger.CLASSES.index("C")
+    k[:, c] = rng.uniform(1.0, 2.0, n)          # all C-led
+    k[: n // 10, tagger.CLASSES.index("B")] = 2.5  # 10 % B-led: ignored for C edges
+    edges = tagger.compute_purity_edges({"C": k, "G": k[:5]})
+    f_low, f_high = tagger.PURITY_EFFICIENCIES["C"]
+    led = k[k.argmax(1) == c, c]
+    assert abs((led < edges["C"][0]).mean() - f_low) < 0.01
+    assert abs((led > edges["C"][1]).mean() - f_high) < 0.01
+    assert "G" not in edges  # too few events: analysis falls back to its default edges

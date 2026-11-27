@@ -8,9 +8,10 @@ RUN_DIR must have been made with DETOPT_TAGGER=detopt and DETOPT_STOCK_SCORES=1 
 scores per jet). Jets: both jets of the scored (odd generator index) Z(nunu)H events
 after the nunu selection, from the tagger's six training samples. Truth flavour = the
 generated Higgs decay: b (H -> bb), c (H -> cc), light (H -> gg, ss, uu, dd; equal
-numbers of events per sample before selection).
+numbers of events per sample before selection), tau (H -> tautau).
 
-Discriminants D = p_x / (p_x + p_y); for the stock tagger p_light = p_g + p_u + p_s + p_d.
+Discriminants D = p_x / (p_x + p_y), with p_light = p_uds + p_g for our tagger and
+p_g + p_u + p_s + p_d for the stock tagger.
 """
 
 import json
@@ -27,14 +28,15 @@ import ROOT  # noqa: E402
 
 from detopt import tagger  # noqa: E402
 
-PAIRS = [("c", "light"), ("c", "b"), ("b", "light"), ("b", "c")]
+PAIRS = [("c", "light"), ("c", "b"), ("b", "light"), ("b", "c"), ("c", "tau")]
 WORKING_POINTS = {"c": (0.5, 0.7), "b": (0.7, 0.8)}
-NAME = {"b": "b", "c": "c", "light": "light (udsg)"}
+NAME = {"b": "b", "c": "c", "light": "light (udsg)", "tau": "#tau"}
+FLAVOUR = {"B": "b", "C": "c", "Q": "light", "G": "light", "TAU": "tau"}
 
 
 def load(run_dir: Path):
     offsets = tagger.segment_offsets(run_dir)
-    ours, stock, flav = {k: [] for k in "bcl"}, {k: [] for k in "bcl"}, []
+    ours, stock, flav = {k: [] for k in "bclt"}, {k: [] for k in "bclt"}, []
     for sample, label in tagger.TRAINING_SAMPLES.items():
         for nt in sorted((run_dir / "ntuples" / sample).glob(f"*_{tagger.TRAINING_CHANNEL}.root")):
             f = ROOT.TFile.Open(str(nt))
@@ -49,16 +51,17 @@ def load(run_dir: Path):
             keep = ~tagger.training_mask(sample, gen)
             for k in (1, 2):
                 ours["b"].append(s[f"j{k}_B"][keep]); ours["c"].append(s[f"j{k}_C"][keep])
-                ours["l"].append(s[f"j{k}_L"][keep])
+                ours["l"].append((s[f"j{k}_Q"] + s[f"j{k}_G"])[keep]); ours["t"].append(s[f"j{k}_TAU"][keep])
                 stock["b"].append(d[f"j{k}_B"][keep]); stock["c"].append(d[f"j{k}_C"][keep])
                 stock["l"].append((d[f"j{k}_G"] + d[f"j{k}_U"] + d[f"j{k}_S"] + d[f"j{k}_D"])[keep])
-                flav.append(np.full(int(keep.sum()), {"B": "b", "C": "c", "L": "light"}[label]))
+                stock["t"].append(d[f"j{k}_TAU"][keep])
+                flav.append(np.full(int(keep.sum()), FLAVOUR[label]))
     cat = lambda x: {k: np.concatenate(v) for k, v in x.items()}  # noqa: E731
     return cat(ours), cat(stock), np.concatenate(flav)
 
 
 def disc(p, sig, bkg):
-    key = {"b": "b", "c": "c", "light": "l"}
+    key = {"b": "b", "c": "c", "light": "l", "tau": "t"}
     return p[key[sig]] / np.maximum(p[key[sig]] + p[key[bkg]], 1e-12)
 
 
@@ -67,7 +70,7 @@ def main(run_dir, out):
     out.mkdir(parents=True, exist_ok=True)
     ours, stock, flav = load(run_dir)
     info = json.loads((run_dir / "tagged" / "training.json").read_text())
-    counts = {f: int((flav == f).sum()) for f in ("b", "c", "light")}
+    counts = {f: int((flav == f).sum()) for f in ("b", "c", "light", "tau")}
     table = {"jets": counts, "training_jets": info["training_jets"],
              "train_seconds": round(info["train_seconds"], 1), "mistag": {}}
     colours = {"detopt": ps.hexcolor("#bd1f01"), "stock": ps.hexcolor("#3f90da")}

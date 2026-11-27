@@ -5,7 +5,7 @@
     python3 scripts/validation_plots.py RUN_DIR OUT_DIR
 
 RUN_DIR: the design's run directory (sim/manifest.json, ntuples/, hists/fit.json), e.g.
-$SCRATCH/detopt-runs/<hash>. Uses the plot style in ~/.claude/skills/physics-plots.
+$SCRATCH/detopt-runs/<run_name>. Uses the plot style in ~/.claude/skills/physics-plots.
 
 Reference: A. Del Vecchio et al., "Measurement of Higgs boson hadronic decays at FCC-ee",
 FCC note (2025), doi:10.17181/9pr7y-3v657. Numbers transcribed below with their table/figure.
@@ -119,7 +119,7 @@ def load(run_dir):
         keys = set.intersection(*(set(p) for p in parts))
         ev = {k: np.concatenate([p[k] for p in parts]) for k in keys}
         ev["K"] = {c: ev[f"j1_{c}"] + ev[f"j2_{c}"] for c in classes}
-        ev["category"] = analysis.categorise(ev["K"], classes, flavours)
+        ev["category"] = analysis.categorise(ev["K"], classes, flavours, analysis.category_edges(run_dir))
         ev["group"] = np.array([GROUP.get(p, p) for p in ev["process"]])
         out[ch] = ev
     return out
@@ -176,9 +176,8 @@ def stacked(ev, var, edges, xtitle, ytitle, lines, stem, mask=None, signal_scale
 
 def score_plots(ev, out):
     sel = {g: ev["group"] == g for g in ("H_bb", "H_cc", "H_gg")}
-    third = ("G", "g") if tagger.mode() == "stock" else ("L", "light")
     tag_line = "stock tagger" if tagger.mode() == "stock" else "detopt tagger"
-    for cls, name in (("C", "c"), ("B", "b"), third):
+    for cls, name in (("C", "c"), ("B", "b"), ("G", "g")):
         c = ps.canvas(f"c_K{cls}")
         hs = []
         for k, g in enumerate(("H_bb", "H_cc", "H_gg")):
@@ -201,8 +200,8 @@ def score_plots(ev, out):
 def confusion(ev, out):
     rows = list(NOTE_CONFUSION)
     cols = list(analysis.category_config()[1])
-    # note Fig. 19 columns are B, C, S, G; for B/C/L categories, light = S + G
-    note = {r: (v if cols == ["B", "C", "S", "G"] else [v[0], v[1], v[2] + v[3]]) for r, v in NOTE_CONFUSION.items()}
+    # note Fig. 19 columns are B, C, S, G; our tagger's uds (Q) column is compared with S
+    note = dict(NOTE_CONFUSION)
     nc = len(cols)
     ours, nmc = {}, {}
     for r in rows:
@@ -343,7 +342,7 @@ def main(run_dir, out):
     ours, nmc = confusion(nn, out)
     cf = cutflow_ll(summary, out)
     sigma_plot(fit, out)
-    print("CONFUSION (ours | note; for B/C/L the note's S+G is shown as L):")
+    print("CONFUSION (ours | note; our Q-like column is compared with the note's S-like one):")
     for r in ours:
         print(f"  {r:9s} N_MC={nmc[r]:7d}  ours={[round(v, 1) for v in ours[r]]}  note={NOTE_CONFUSION[r]}")
     print("LL CUTFLOW final yields (ours | note):", {p: (round(v[-1]), NOTE_LL_CUTFLOW[p][-1]) for p, v in cf.items()})

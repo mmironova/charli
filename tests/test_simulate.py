@@ -11,6 +11,7 @@ import math
 import os
 import shutil
 import time
+from pathlib import Path
 
 import pytest
 
@@ -79,13 +80,13 @@ def test_100_events_of_every_sample_in_under_a_minute(tmp_path):
     manifest = json.loads((tmp_path / "baseline" / "sim" / "manifest.json").read_text())
     assert set(manifest["samples"]) == {s.name for s in samples.SAMPLES}
     for name, info in manifest["samples"].items():
-        assert info["events"] == N_EVENTS, name
+        assert info["events"] == N_EVENTS * samples.BY_NAME[name].events_scale, name
         assert 0 < info["effective_cross_section_pb"] <= info["cross_section_pb"], name
 
     assert len(files) == len(samples.SAMPLES)
     for path in files:
         events = _events(path)
-        assert len(events) == N_EVENTS, path
+        assert len(events) == N_EVENTS * samples.BY_NAME[Path(path).parent.name].events_scale, path
         assert sum(len(e.get("EFlowTrack")) for e in events) > 0, path
         assert sum(len(e.get("RecoMCLink")) for e in events) > 0, path
         assert all(len(e.get("Particle")) > 0 for e in events), path
