@@ -62,6 +62,14 @@ def run_name(design: Design, seed: int = 1) -> str:
     return design.run_name if seed == 1 else f"{design.run_name}_seed{seed}"
 
 
+def is_current(result: dict, n_events: int, seed: int) -> bool:
+    """A stored result.json matches this code: events, seed, simulation, analysis, tagger."""
+    return (result.get("n_events") == n_events and result.get("seed") == seed
+            and result.get("simulation_version") == simulate.SIMULATION_VERSION
+            and result.get("analysis_version") == analysis.SELECTION_VERSION
+            and result.get("tagger") == tagger.description())
+
+
 def evaluate(
     design: Design,
     n_events: int = 100,
@@ -80,9 +88,7 @@ def evaluate(
 
     if result_file.exists():
         cached = json.loads(result_file.read_text())
-        if (cached["n_events"] == n_events and cached["seed"] == seed
-                and cached.get("analysis_version") == analysis.SELECTION_VERSION
-                and cached.get("tagger") == tagger.description()):
+        if is_current(cached, n_events, seed):
             return cached
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -101,6 +107,7 @@ def evaluate(
         "hash": design.hash,
         "run_name": run_name(design, seed),
         "beyond_baseline": design.beyond_baseline,
+        "simulation_version": simulate.SIMULATION_VERSION,
         "analysis_version": analysis.SELECTION_VERSION,
         "tagger": tagger.description(),
         "n_events": n_events,

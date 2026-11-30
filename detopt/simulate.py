@@ -5,11 +5,23 @@ detopt/generate.py (see that module and detopt/samples.py). Only the Delphes
 card changes between designs; the Delphes random seed of each job depends on
 (seed, sample, part) only, so design points also share their smearing seeds.
 
+Common random numbers. Plain Delphes draws all random numbers of a job from one
+stream, and its track smearing draws one per layer a track crosses: a design that
+changes which layers some track crosses (the innermost-layer radius does, since the
+layer length is fixed) shifts every later draw, and the two designs then smear the
+same events independently. So every job runs with the detopt Delphes plugin
+(delphes/DetoptCRN.h, built by delphes/build.sh into $DETOPT_DELPHES_PLUGIN), and
+crn_card() makes two edits to the design card: gRandom is reseeded at the start of
+each event, and the track smearing (TrackCovarianceCRN) reseeds per track, from
+(job seed, absolute event index in the input file, track index). A design change
+then only alters the random numbers of the tracks it affects. SIMULATION_VERSION
+records this; results made without it are not reused.
+
 Layout under the run directory:
 
     sim/manifest.json                        what was run, cross-sections, inputs
     sim/<sample>/part_NNN.edm4hep.root       Delphes output, one per input file
-    sim/<sample>/part_NNN.tcl                card used (design card + MaxEvents, RandomSeed)
+    sim/<sample>/part_NNN.tcl                card used (crn_card(design card) + MaxEvents, seeds)
     sim/<sample>/part_NNN.log
     sim/<sample>/part_NNN.done               job spec; a part is skipped when it matches
 
@@ -37,6 +49,44 @@ from .samples import Sample
 
 OUTPUT_CONFIG = generate.OUTPUT_CONFIG
 
+# 1: plain Delphes random stream. 2: common random numbers (crn_card, detopt plugin).
+SIMULATION_VERSION = 2
+PLUGIN_SOURCES = Path(__file__).resolve().parent.parent / "delphes"
+PLUGIN_FILES = ("DetoptCRN.h", "DetoptCRN.cc", "LinkDef.h")
+
+
+def plugin_library() -> Path:
+    """The built detopt Delphes plugin; refuses a missing or stale build."""
+    d = Path(os.environ.get("DETOPT_DELPHES_PLUGIN", ""))
+    lib = d / "libDetoptDelphes.so"
+    want = {f: hashlib.md5((PLUGIN_SOURCES / f).read_bytes()).hexdigest() for f in PLUGIN_FILES}
+    built = {}
+    if (d / "sources.md5").exists():
+        for line in (d / "sources.md5").read_text().splitlines():
+            md5, name = line.split()
+            built[name] = md5
+    if not lib.exists() or built != want:
+        raise RuntimeError(f"Delphes plugin missing or out of date in '{d}'. Build it with\n"
+                           "  ./run.sh bash delphes/build.sh")
+    return lib
+
+
+def crn_card(card_text: str) -> str:
+    """The design card with the common-random-number modules (see the module docstring)."""
+    edits = [
+        ("set ExecutionPath {\n\n  TruthVertexFinder",
+         "set ExecutionPath {\n\n  DetoptReseedEvent\n  TruthVertexFinder"),
+        ("module TrackCovariance TrackSmearing {\n\n    set InputArray TrackMergerPre/tracks\n",
+         "module TrackCovarianceCRN TrackSmearing {\n\n    set CRNInputArray TrackMergerPre/tracks\n"
+         "    set InputArray TrackSmearing/onetrack\n"),
+    ]
+    for old, new in edits:
+        if card_text.count(old) != 1:
+            raise RuntimeError(f"crn_card: expected exactly one {old!r} in the card")
+        card_text = card_text.replace(old, new)
+    return card_text + "\n# detopt common random numbers: reseed gRandom per event\n" \
+        "module DetoptReseed DetoptReseedEvent {\n  set Tag -1\n}\n"
+
 
 @dataclass(frozen=True)
 class Job:
@@ -47,6 +97,7 @@ class Job:
     events: int
     delphes_seed: int
     card_md5: str
+    simulation_version: int = SIMULATION_VERSION
 
 
 def delphes_seed(seed: int, sample: str, part: int) -> int:
@@ -109,17 +160,22 @@ def _segment_paths(p: dict[str, Path], k: int) -> dict[str, Path]:
             "log": d / f"{stem}_s{k}.log", "input": d / f"{stem}_s{k}.input.root"}
 
 
-def _delphes(src: str | Path, sp: dict[str, Path], card_text: str, n: int, seed: int) -> int:
+def _delphes(src: str | Path, sp: dict[str, Path], card_text: str, n: int, seed: int,
+             job_seed: int, first_event: int) -> int:
+    """Run Delphes on n events of src; first_event is the index in the job's input
+    file of the first event of src (the common random numbers are keyed on it)."""
     sp["card"].write_text(
-        card_text
-        + "\n# detopt/simulate.py: events and seed of this job\n"
+        crn_card(card_text)
+        + "\n# detopt/simulate.py: events and seeds of this job\n"
         + f"set MaxEvents {n}\nset RandomSeed {seed}\n"
+        + f"set DetoptSeed {job_seed}\nset DetoptFirstEvent {first_event}\n"
     )
     sp["out"].unlink(missing_ok=True)
+    env = dict(os.environ, LD_PRELOAD=":".join(filter(None, [str(plugin_library()), os.environ.get("LD_PRELOAD")])))
     with open(sp["log"], "w") as log:
         return subprocess.run(
             ["DelphesROOT_EDM4HEP", str(sp["card"]), str(OUTPUT_CONFIG), str(sp["out"]), str(src)],
-            stdout=log, stderr=subprocess.STDOUT,
+            stdout=log, stderr=subprocess.STDOUT, env=env,
         ).returncode
 
 
@@ -134,7 +190,7 @@ def _find_bad_event(job: Job, first_candidate: int, card_text: str, sp: dict[str
     try:
         for idx in range(first_candidate, min(job.events, first_candidate + _MAX_PROBES)):
             _rootutil.run("slice", job.input, probe_input, idx, 1)
-            if _delphes(probe_input, probe, card_text, 1, job.delphes_seed) != 0:
+            if _delphes(probe_input, probe, card_text, 1, job.delphes_seed, job.delphes_seed, idx) != 0:
                 if "CovSmear" not in probe["log"].read_text(errors="replace"):
                     raise RuntimeError(f"Delphes failed on event {idx} of {job.input}; see {probe['log']}")
                 return idx
@@ -178,7 +234,7 @@ def _run_job(job: Job, card_text: str, sim_dir: Path) -> tuple[list[dict], list[
         if start > 0:
             _rootutil.run("slice", job.input, sp["input"], start, n)
             src = sp["input"]
-        rc = _delphes(src, sp, card_text, n, seed)
+        rc = _delphes(src, sp, card_text, n, seed, job.delphes_seed, start)
         if rc == 0:
             segments.append({"output": str(sp["out"]), "first": start, "events": n, "delphes_seed": seed})
             break
@@ -189,7 +245,7 @@ def _run_job(job: Job, card_text: str, sim_dir: Path) -> tuple[list[dict], list[
                               card_text, sp)
         good = bad - start
         if good > 0:
-            if _delphes(src, sp, card_text, good, seed) != 0:
+            if _delphes(src, sp, card_text, good, seed, job.delphes_seed, start) != 0:
                 raise RuntimeError(f"Delphes failed again for {job.sample} part {job.part} "
                                    f"before event {bad}; see {sp['log']}")
             segments.append({"output": str(sp["out"]), "first": start, "events": good, "delphes_seed": seed})
@@ -213,6 +269,7 @@ def simulate(card: Path, run_dir: Path, n_events: int, seed: int,
     (n_events minus the rare events Delphes cannot process, which are listed).
     """
     chosen = samples_module.get(sample_names)
+    plugin = plugin_library()  # fail before starting any job
     jobs, manifests = plan(card, n_events, seed, chosen, gen_dir)
     sim_dir = run_dir / "sim"
     card_text = card.read_text()
@@ -255,6 +312,8 @@ def simulate(card: Path, run_dir: Path, n_events: int, seed: int,
         "card_md5": jobs[0].card_md5 if jobs else None,
         "events_per_sample": n_events,
         "seed": seed,
+        "simulation_version": SIMULATION_VERSION,
+        "delphes_plugin_md5": hashlib.md5(plugin.read_bytes()).hexdigest(),
         "key4hep_release": os.environ.get("KEY4HEP_RELEASE", "unknown"),
         "samples": {},
     }

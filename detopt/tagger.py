@@ -426,7 +426,7 @@ def train_and_apply(ntuple_files: list[Path], run_dir: Path, seed: int) -> list[
     out_dir = run_dir / "tagged"
     files = sorted(Path(f) for f in ntuple_files)
     key = {"version": TAGGER_VERSION, "seed": seed, "hyper": HYPER,
-           "inputs": [[str(f), f.stat().st_size] for f in files]}
+           "inputs": [[str(f), f.stat().st_size, f.stat().st_mtime_ns] for f in files]}
     info_path = out_dir / "training.json"
     if info_path.exists() and json.loads(info_path.read_text()).get("key") == key and \
             all(score_path(run_dir, f).exists() for f in files):

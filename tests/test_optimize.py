@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from detopt import analysis, optimize, tagger
+from detopt import analysis, optimize, simulate, tagger
 from detopt.design import BASELINE, Design
 from detopt.evaluate import run_name
 
@@ -23,6 +23,7 @@ def _write(root, design, sigma, seed=1):
     d.mkdir(parents=True, exist_ok=True)
     (d / "result.json").write_text(json.dumps({
         "n_events": optimize.n_events(), "seed": seed, "analysis_version": analysis.SELECTION_VERSION,
+        "simulation_version": simulate.SIMULATION_VERSION,
         "tagger": tagger.description(), "sigma_mu_hcc": sigma}))
 
 

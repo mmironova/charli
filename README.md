@@ -21,7 +21,7 @@ run only with `--beyond-baseline` and are labelled `"beyond_baseline": true` in 
 |---|---|---|
 | Design → Delphes card | `detopt/design.py` | working, tested |
 | Generator-level events, made once for all designs | `detopt/generate.py`, `detopt/samples.py` | working |
-| Generator files → Delphes → EDM4hep | `detopt/simulate.py` | working, tested |
+| Generator files → Delphes → EDM4hep | `detopt/simulate.py`, `delphes/` | working, tested; common random numbers across designs via a small Delphes plugin |
 | Tagger, retrained per design | `detopt/tagger.py` | working, tested (Deep Sets, b/c/uds/g/τ, CPU); stock FCC model optional |
 | Selection → categories → fit inputs | `detopt/analysis.py` | working, tested |
 | Fit inputs → σ(μ_cc) and its MC statistical error | `detopt/fit.py` | working, tested |
@@ -109,6 +109,14 @@ Deviations from the note:
    `sbatch slurm/generate.sh` (100k events per sample), or for tests only
    `./run.sh python -m detopt.generate --events-per-sample 100`.
    Samples and cross-sections are in `detopt/samples.py`.
+6. Build the Delphes plugin once (and after any change under `delphes/`; `simulate.py` refuses a stale build):
+   `./run.sh bash delphes/build.sh` (into `DETOPT_DELPHES_PLUGIN`, outside the repo).
+   Plain Delphes draws all random numbers of a job from one stream, and its track smearing draws one
+   per layer a track crosses. A design that changes which layers a track crosses (the innermost radius
+   does, since the layer length is fixed) shifts every later draw, so two designs with the same seed
+   smeared the same events independently. The plugin (`delphes/DetoptCRN.h`) reseeds per event and,
+   in the track smearing, per track, keyed on (job seed, event, track). It runs the stock
+   `TrackCovariance` code one track at a time; the Key4hep release is unchanged.
 
 `run.sh` and the Slurm script have not been run on Perlmutter yet.
 

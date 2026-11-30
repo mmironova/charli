@@ -309,7 +309,8 @@ def _ntuple_worker(sim_file: Path, out_file: Path, channel: str, log: Path) -> d
     from . import tagger  # noqa: PLC0415
 
     spec = out_file.with_suffix(".json")
-    key = {"input": str(sim_file), "input_size": sim_file.stat().st_size, "channel": channel,
+    st = sim_file.stat()
+    key = {"input": str(sim_file), "input_size": st.st_size, "input_mtime_ns": st.st_mtime_ns, "channel": channel,
            "stock_scores": tagger.stock_scores_wanted(), "selection_version": SELECTION_VERSION,
            "tagger_inputs": [tagger.N_TRACKS, list(tagger.TRACK_FEATURES), list(tagger.JET_FEATURES)]}
     out_file.parent.mkdir(parents=True, exist_ok=True)

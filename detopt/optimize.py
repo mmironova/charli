@@ -41,9 +41,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import analysis, tagger
 from .design import BASELINE, Design
-from .evaluate import run_name, runs_root
+from .evaluate import is_current, run_name, runs_root
 
 PARAMS = ("inner_radius_mm", "material_x0_percent", "hit_resolution_um")
 SHORT = {"inner_radius_mm": "radius", "material_x0_percent": "material", "hit_resolution_um": "resolution"}
@@ -113,9 +112,7 @@ def result(design: Design, seed: int = 1, root: Path | None = None) -> dict | No
     if not f.exists():
         return None
     r = json.loads(f.read_text())
-    ok = (r.get("n_events") == n_events() and r.get("seed") == seed
-          and r.get("analysis_version") == analysis.SELECTION_VERSION and r.get("tagger") == tagger.description())
-    return r if ok else None
+    return r if is_current(r, n_events(), seed) else None
 
 
 def noise_sigma(root: Path | None = None) -> tuple[float, int]:
