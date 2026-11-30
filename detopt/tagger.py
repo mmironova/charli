@@ -40,7 +40,7 @@ from pathlib import Path
 import numpy as np
 
 # ----------------------------------------------------------------- configuration
-TAGGER_VERSION = 4
+TAGGER_VERSION = 5
 CLASSES = ("B", "C", "Q", "G", "TAU")  # Q = u, d, s
 TRAINING_SAMPLES = {
     "wzp6_ee_nunuH_Hbb_ecm240": "B",
@@ -66,7 +66,10 @@ JET_FEATURES = ("e", "mass", "abs_cos_theta", "n_charged", "n_neutral")
 PURITY_EFFICIENCIES = {"B": (0.10, 0.32), "C": (0.18, 0.18), "Q": (0.18, 0.18), "G": (0.18, 0.18)}
 MIN_EVENTS_FOR_EDGES = 20
 
-HYPER = {"epochs": 20, "batch": 1024, "lr": 1e-3, "phi": (64, 64, 64), "rho": (128, 64),
+# v5: 40 epochs with a cosine learning-rate decay to zero (v4: 20 epochs at a constant
+# rate stopped before convergence, and the last-epoch jitter made sigma_mu_hcc vary by
+# 0.10 % between training seeds on identical events).
+HYPER = {"epochs": 40, "batch": 1024, "lr": 1e-3, "lr_schedule": "cosine", "phi": (64, 64, 64), "rho": (128, 64),
          "validation_fraction": 0.1, "threads": 16}
 
 # ----------------------------------------------------------------- stock model
@@ -361,6 +364,8 @@ def train(trk: np.ndarray, jet: np.ndarray, labels: np.ndarray, seed: int) -> tu
     T, M, J, Y = (torch.from_numpy(a) for a in (trk, mask, jet, labels.astype(np.int64)))
     model = build_model()
     opt = torch.optim.Adam(model.parameters(), lr=HYPER["lr"])
+    steps = HYPER["epochs"] * -(-len(tr) // HYPER["batch"])
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps, eta_min=0.0)
     loss_fn = torch.nn.CrossEntropyLoss(weight=class_w)
     history = {"train_loss": [], "val_loss": [], "val_accuracy": [], "seconds": []}
     start = time.monotonic()
@@ -374,6 +379,7 @@ def train(trk: np.ndarray, jet: np.ndarray, labels: np.ndarray, seed: int) -> tu
             loss = loss_fn(model(T[b], M[b], J[b]), Y[b])
             loss.backward()
             opt.step()
+            sched.step()
             total += loss.item() * len(b)
         model.eval()
         with torch.no_grad():

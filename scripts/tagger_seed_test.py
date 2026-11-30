@@ -7,7 +7,7 @@ design's simulation and ntuples (same events, same smearing), then redo histogra
 Works in BASE_RUN_DIR_tagseed<N>/ (next to BASE_RUN_DIR, on scratch): sim/ and the per-sample
 ntuple folders are symlinks to the base run, cutflows.json is rewritten for the new paths, and
 the tagger, histograms and fit are new. The base run is not touched. Writes result_tagseed.json
-there and a copy to $DETOPT_RUNS/_noise/<base name>_tagseed<N>.json.
+there and a copy to $DETOPT_RUNS/_noise/<base name>_tagseed<N>_v<tagger version>.json.
 """
 
 import json
@@ -40,13 +40,13 @@ def main(base: Path, seed: int) -> dict:
     templates = analysis.make_histograms(test)
     res = fit.expected_uncertainty(templates)
     out = {"base": str(base), "tagger_seed": seed, "simulation_seed": json.loads((base / "result.json").read_text())["seed"],
-           "sigma_mu_hcc": res["sigma_mu_hcc"], "sigma_mu_hcc_mcstat": res["sigma_mu_hcc_mcstat"],
+           "tagger_version": tagger.TAGGER_VERSION, "sigma_mu_hcc": res["sigma_mu_hcc"], "sigma_mu_hcc_mcstat": res["sigma_mu_hcc_mcstat"],
            "per_channel": {c: v["sigma_mu_hcc"] for c, v in res["per_channel"].items()},
            "purity_edges": tagger.purity_edges(test), "wall_s": round(time.monotonic() - start, 1)}
     (test / "result_tagseed.json").write_text(json.dumps(out, indent=2))
     cfs = Path(os.environ["DETOPT_RUNS"]) / "_noise"
     cfs.mkdir(parents=True, exist_ok=True)
-    (cfs / f"{base.name}_tagseed{seed}.json").write_text(json.dumps(out, indent=2))
+    (cfs / f"{base.name}_tagseed{seed}_v{tagger.TAGGER_VERSION}.json").write_text(json.dumps(out, indent=2))
     print(json.dumps(out, indent=2))
     return out
 
