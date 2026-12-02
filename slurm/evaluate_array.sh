@@ -13,8 +13,10 @@
 # beyond-baseline allows a design outside design.BOUNDS (up to design.EXTENDED_BOUNDS),
 # e.g. "12.5 0.3298 3 beyond-baseline".
 #
-# A design from scratch takes about 1-1.5 h on 64 CPUs (simulation ~20 CPU-h, ntuples,
-# tagger training ~6 min, fit); a design with cached results takes seconds.
+# A design from scratch takes about 0.65 h on 64 CPUs at 100k events per sample (simulation
+# ~17 min, ntuples ~5 min, tagger ~15 min, histograms and fit ~2 min), and scales about
+# linearly with DETOPT_N_EVENTS (500k: ~3.2 h, so pass --time=06:00:00); a design with
+# cached results takes seconds.
 
 #SBATCH --job-name=detopt
 #SBATCH --qos=shared
@@ -27,27 +29,29 @@
 set -euo pipefail
 
 designs="$1"
-read -r radius material resolution extra < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$designs")
+line="${DETOPT_LINE:-$SLURM_ARRAY_TASK_ID}"  # DETOPT_LINE: set by evaluate_node.sh
+read -r radius material resolution extra < <(sed -n "${line}p" "$designs")
 flags=()
 seed=1
 for token in ${extra:-}; do
     case "$token" in
         beyond-baseline) flags+=(--beyond-baseline) ;;
         seed=*) seed="${token#seed=}" ;;
-        *) echo "unknown column '$token' in $designs line $SLURM_ARRAY_TASK_ID" >&2; exit 1 ;;
+        *) echo "unknown column '$token' in $designs line $line" >&2; exit 1 ;;
     esac
 done
 
 cd "$SLURM_SUBMIT_DIR"
 source ./setup.sh
+n_events="${DETOPT_N_EVENTS:-100000}"
 
 # Work on scratch; $DETOPT_RUNS on CFS stays the durable record.
 outputs="$DETOPT_RUNS"
 work="${DETOPT_SCRATCH_RUNS:?SCRATCH is not set, so DETOPT_SCRATCH_RUNS is empty}"
 
 name=$(./run.sh python -c \
-    'import sys; from detopt.design import Design; from detopt.evaluate import run_name; print(run_name(Design(*map(float, sys.argv[1:4])), int(sys.argv[4])))' \
-    "$radius" "$material" "$resolution" "$seed")
+    'import sys; from detopt.design import Design; from detopt.evaluate import run_name; print(run_name(Design(*map(float, sys.argv[1:4])), int(sys.argv[4]), int(sys.argv[5])))' \
+    "$radius" "$material" "$resolution" "$seed" "$n_events")
 echo "design $radius $material $resolution seed $seed -> $name (work: $work/$name, outputs: $outputs/$name)"
 
 # Never recompute: seed scratch with a result already kept on CFS, so evaluate
@@ -61,7 +65,7 @@ DETOPT_RUNS="$work" ./run.sh python -m detopt.evaluate \
     --inner-radius-mm "$radius" \
     --material-x0-percent "$material" \
     --hit-resolution-um "$resolution" \
-    --n-events "${DETOPT_N_EVENTS:-100000}" \
+    --n-events "$n_events" \
     --seed "$seed" \
     ${flags[@]+"${flags[@]}"}
 

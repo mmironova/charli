@@ -123,10 +123,17 @@ def plan(card: Path, n_events: int, seed: int, chosen: list[Sample],
         have = generate.available_events(manifest)
         wanted = n_events * sample.events_scale
         if have < wanted:
-            raise RuntimeError(
-                f"{sample.name}: {have} generator-level events, {wanted} needed. Run\n"
-                f"  ./run.sh python -m detopt.generate --events-per-sample {n_events}"
-            )
+            # Central (stdhep) samples cannot be extended: EOS holds what it holds. Use all of
+            # it; analysis.py weights each sample by the events it actually scored. Pythia8
+            # samples are made locally, so a shortfall there means generation was not run.
+            if sample.source != "stdhep" or have == 0:
+                raise RuntimeError(
+                    f"{sample.name}: {have} generator-level events, {wanted} needed. Run\n"
+                    f"  ./run.sh python -m detopt.generate --events-per-sample {n_events}"
+                )
+            print(f"{sample.name}: only {have} events on EOS, using all of them "
+                  f"instead of {wanted}", flush=True)
+            wanted = have
         manifests[sample.name] = manifest
         sdir = generate.sample_dir(sample, gen_dir)
         remaining = wanted

@@ -16,9 +16,12 @@ known exactly and enter through the acquisition objective. Acquisition: qLogNEHV
 (noisy expected hypervolume improvement), BATCH_SIZE points per Slurm batch, the first
 batch a Sobol sample. The baseline result is known to both campaigns.
 
-Grid: GRID_LEVELS, 3 x 4 x 4 = 48 designs at the 1D-scan values, so the scan's on-axis
-points come from cache; evaluated in a fixed shuffled order (for "best vs number of
-evaluations").
+Grid: GRID_DISTANCES = (0, 0.5, 1) in each distance, 3 x 3 x 3 = 27 designs (26 besides
+the baseline), evaluated in a fixed shuffled order (for "best vs number of evaluations").
+
+The baseline (seed 1) and its seed repeats (NOISE_SEEDS, for the GP noise) are run
+separately at the campaign's event count (designs/baseline_seeds.txt); neither
+campaign proposes the baseline.
 
 State lives in the run directory ($DETOPT_RUNS/_optimize/<campaign>/batch_NNN.txt, the
 evaluate_array.sh designs file of each batch) plus every design's result.json, so a
@@ -51,18 +54,14 @@ SHORT = {"inner_radius_mm": "radius", "material_x0_percent": "material", "hit_re
 AGGRESSIVE = {"inner_radius_mm": 12.5, "material_x0_percent": 0.075, "hit_resolution_um": 2.0}
 ROUND = {"inner_radius_mm": 2, "material_x0_percent": 3, "hit_resolution_um": 2}  # decimals of BO proposals
 
-# Grid levels: exactly the scripts/scan.py values inside the search box (cache hits).
-GRID_LEVELS = {
-    "inner_radius_mm": (BASELINE.inner_radius_mm, 13.1, 12.5),
-    "material_x0_percent": (BASELINE.material_x0_percent, 0.245, 0.16, 0.075),
-    "hit_resolution_um": (BASELINE.hit_resolution_um, 2.67, 2.33, 2.0),
-}
+# Grid: these distances in each parameter (design_at rounds them like BO proposals).
+GRID_DISTANCES = (0.0, 0.5, 1.0)
 GRID_ORDER_SEED = 20261126
 
 BATCH_SIZE = 8
-BO_BUDGET = 40          # BO evaluations (the Sobol batch included), baseline not counted
+BO_BUDGET = 24          # BO evaluations (the Sobol batch included), baseline not counted
 BO_SEED = 7
-NOISE_SEEDS = (1, 2, 3, 4, 5, 6)  # baseline repeats of scripts/scan.py
+NOISE_SEEDS = (1, 2, 3, 4, 5, 6)  # baseline repeats (designs/baseline_seeds.txt)
 REF_DISTANCE = 1.1      # hypervolume reference point: distance 1.1 ...
 REF_SIGMA_FACTOR = 1.1  # ... and 1.1 x the baseline sigma_mu_hcc
 CAMPAIGNS = ("bo", "grid")
@@ -84,11 +83,10 @@ def design_at(d) -> Design:
 
 
 def grid_designs() -> list[Design]:
-    """The grid in its fixed evaluation order."""
-    pts = [Design(r, m, s) for r in GRID_LEVELS["inner_radius_mm"]
-           for m in GRID_LEVELS["material_x0_percent"] for s in GRID_LEVELS["hit_resolution_um"]]
+    """The grid in its fixed evaluation order, without the baseline (run separately)."""
+    pts = [design_at((a, b, c)) for a in GRID_DISTANCES for b in GRID_DISTANCES for c in GRID_DISTANCES]
     order = np.random.default_rng(GRID_ORDER_SEED).permutation(len(pts))
-    return [pts[i] for i in order]
+    return [pts[i] for i in order if pts[i] != BASELINE]
 
 
 def design_line(d: Design) -> str:
@@ -108,7 +106,7 @@ def n_events() -> int:
 
 def result(design: Design, seed: int = 1, root: Path | None = None) -> dict | None:
     """result.json of a design if it matches this analysis (same checks as evaluate's cache)."""
-    f = (root or runs_root()) / run_name(design, seed) / "result.json"
+    f = (root or runs_root()) / run_name(design, seed, n_events()) / "result.json"
     if not f.exists():
         return None
     r = json.loads(f.read_text())
@@ -324,6 +322,22 @@ def gains(model, n_samples: int = 2000, seed: int = 1) -> dict:
     return out
 
 
+def linear_gains(d: np.ndarray, sigma: np.ndarray, noise: float) -> dict:
+    """Precision bought per parameter from a straight-line fit sigma = a - sum_i g_i d_i to
+    all evaluated designs: g_i is the gain over the full range d = 0..1 (% of sigma_mu_hcc,
+    absolute; positive = sigma_mu_hcc goes down). Every design constrains every slope, so
+    with noisy points this is tighter than the GP (which can bend). Errors use the larger of
+    the fit's residual spread and the baseline seed-to-seed noise."""
+    X = np.column_stack([np.ones(len(d)), d])
+    coef, *_ = np.linalg.lstsq(X, sigma, rcond=None)
+    resid = float(np.sqrt(((sigma - X @ coef) ** 2).sum() / (len(sigma) - X.shape[1])))
+    err = np.sqrt(np.diag(np.linalg.inv(X.T @ X))) * max(resid, noise)
+    out = {p: {"gain_full_range": float(-coef[1 + i]), "gain_full_range_err": float(err[1 + i])}
+           for i, p in enumerate(PARAMS)}
+    out["residual_sd"] = resid
+    return out
+
+
 def report(root: Path | None = None) -> dict:
     base = result(BASELINE, 1, root)
     if base is None:
@@ -359,6 +373,7 @@ def report(root: Path | None = None) -> dict:
     out["all_points"] = [{"sigma": float(y[0]), "d": y[1:].tolist(), "pareto": bool(f)} for y, f in zip(Y, front)]
     model = fit_gp(Y[:, 1:], Y[:, 0], noise)
     out["precision_per_distance"] = gains(model)
+    out["precision_per_distance_linear"] = linear_gains(Y[:, 1:], Y[:, 0], noise)
     path = (root or runs_root()) / "_optimize" / "report.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=2))
@@ -386,7 +401,7 @@ def main(argv=None) -> None:
     elif args.cmd == "report":
         r = report()
         print(json.dumps({k: r[k] for k in ("baseline_sigma", "noise_sigma", "pareto_front",
-                                            "precision_per_distance")}, indent=2))
+                                            "precision_per_distance", "precision_per_distance_linear")}, indent=2))
 
 
 if __name__ == "__main__":

@@ -12,7 +12,8 @@
   evaluated designs; Pareto-optimal ones (4 objectives) coloured by the parameter that
   carries most of their distance.
 - precision_per_distance: improvement of sigma_mu_hcc per unit distance for each
-  parameter (GP fit to all points): slope at the baseline and average over d = 0..1.
+  parameter, in % of the baseline: GP slope at the baseline, GP and straight-line-fit
+  averages over d = 0..1.
 """
 
 import json
@@ -29,7 +30,7 @@ import ROOT  # noqa: E402
 PARAMS = ("inner_radius_mm", "material_x0_percent", "hit_resolution_um")
 LABEL = {"inner_radius_mm": "radius", "material_x0_percent": "material", "hit_resolution_um": "resolution"}
 COL = {"bo": ps.hexcolor("#bd1f01"), "grid": ps.hexcolor("#3f90da")}
-NAME = {"bo": "Bayesian optimisation", "grid": "3#times4#times4 grid"}
+NAME = {"bo": "Bayesian optimisation", "grid": "3#times3#times3 grid"}
 PCOL = {"inner_radius_mm": ps.hexcolor("#e76300"), "material_x0_percent": ps.hexcolor("#832db6"),
         "hit_resolution_um": ps.hexcolor("#3f90da")}
 
@@ -78,7 +79,7 @@ def pareto(rep, out):
     c = ps.canvas("c_pareto")
     span = sig.max() - sig.min() or 0.1
     y0 = sig.min() - 0.1 * span
-    ps.frame(-0.1, 3.1, y0, y0 + 1.1 * span / 0.55, "Total technology distance d_{r} + d_{m} + d_{res}",
+    ps.frame(-0.1, 3.1, y0, y0 + 1.1 * span / 0.42, "Total technology distance d_{r} + d_{m} + d_{res}",
              "Expected #sigma(#mu_{c#bar{c}}) [%]")
     leg = ps.legend(0.52, 0.50, 0.90, 0.74, size=0.031)
     # lowest sigma reached at each total distance (the front in this 2D projection)
@@ -110,34 +111,39 @@ def pareto(rep, out):
 
 def precision(rep, out):
     s0 = rep["baseline_sigma"]
-    g = rep["precision_per_distance"]
+    g, lin = rep["precision_per_distance"], rep.get("precision_per_distance_linear")
+    series = [(g, "slope_at_baseline", 20, "#bd1f01", "GP: slope at the baseline"),
+              (g, "gain_full_range", 21, "#3f90da", "GP: average over d = 0 to 1")]
+    if lin:
+        series.append((lin, "gain_full_range", 22, "#000000", "linear fit: average over d = 0 to 1"))
     c = ps.canvas("c_prec")
-    vals = [100 * g[p][k] / s0 for p in PARAMS for k in ("slope_at_baseline", "gain_full_range")]
-    errs = [100 * g[p][k + "_err"] / s0 for p in PARAMS for k in ("slope_at_baseline", "gain_full_range")]
+    vals = [100 * src[p][k] / s0 for src, k, *_ in series for p in PARAMS]
+    errs = [100 * src[p][k + "_err"] / s0 for src, k, *_ in series for p in PARAMS]
     top = max(v + e for v, e in zip(vals, errs))
     bot = min(0, min(v - e for v, e in zip(vals, errs)))
     y0 = bot - 0.05 * (top - bot)
-    fr = ps.frame(0.5, 3.5, y0, y0 + (top - y0) / 0.6, "", "Gain in #sigma(#mu_{c#bar{c}}) per unit distance [%]")
+    fr = ps.frame(0.5, 3.5, y0, y0 + (top - y0) / 0.5, "",
+                  "Gain per unit distance [% of #sigma_{baseline}]")
     fr.GetXaxis().SetLabelSize(0)
     fr.GetXaxis().SetNdivisions(0)
     for i, p in enumerate(PARAMS):  # category names under the axis
         x = 0.16 + (1 - 0.16 - 0.05) * (i + 0.5) / 3
         ps.text(x, 0.10, LABEL[p], size=0.045, align=21)
-    leg = ps.legend(0.55, 0.60, 0.93, 0.72, size=0.035)
-    for j, (k, marker, name) in enumerate((("slope_at_baseline", 20, "slope at the baseline"),
-                                           ("gain_full_range", 21, "average over d = 0 to 1"))):
-        x = np.array([i + 1 + (j - 0.5) * 0.25 for i in range(3)], float)
-        y = np.array([100 * g[p][k] / s0 for p in PARAMS])
-        e = np.array([100 * g[p][k + "_err"] / s0 for p in PARAMS])
+    leg = ps.legend(0.20, 0.52, 0.60, 0.71, size=0.033)
+    n = len(series)
+    for j, (src, k, marker, colour, name) in enumerate(series):
+        x = np.array([i + 1 + (j - (n - 1) / 2) * 0.22 for i in range(3)], float)
+        y = np.array([100 * src[p][k] / s0 for p in PARAMS])
+        e = np.array([100 * src[p][k + "_err"] / s0 for p in PARAMS])
         gr = ROOT.TGraphErrors(3, x, y, np.zeros(3), e)
         gr.SetMarkerStyle(marker); gr.SetMarkerSize(1.3); gr.SetLineWidth(2)
-        col = ps.hexcolor(("#bd1f01", "#3f90da")[j])
+        col = ps.hexcolor(colour)
         gr.SetMarkerColor(col); gr.SetLineColor(col)
         gr.Draw("P SAME")
         ps.keep(gr)
         leg.AddEntry(gr, name, "pe")
     ps.hline(0, 0.5, 3.5, style=2)
-    header(rep, "Gaussian-process fit to all evaluated designs")
+    header(rep, "Fits to all evaluated designs")
     leg.Draw()
     ps.save(c, f"{out}/precision_per_distance")
 

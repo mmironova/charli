@@ -71,7 +71,7 @@ def test_evaluate_runs_the_chain_once_and_then_uses_the_cache(tmp_path, monkeypa
     assert calls == ["sim", "ntu", "tag", "ana", "fit"]
     assert first == second
     assert first["sigma_mu_hcc"] == 0.02
-    stored = json.loads((tmp_path / design.run_name / "result.json").read_text())
+    stored = json.loads((tmp_path / f"{design.run_name}_n10" / "result.json").read_text())
     assert stored["design"] == BASELINE
 
 
@@ -136,13 +136,13 @@ def test_evaluate_runs_beyond_baseline_designs_only_when_allowed(tmp_path, monke
     design = Design(**{**BASELINE, "inner_radius_mm": 12.5})
     with pytest.raises(ValueError, match="beyond baseline"):
         evaluate(design, n_events=10, seed=1, template=template, root=tmp_path)
-    assert not (tmp_path / design.run_name).exists()
+    assert not (tmp_path / f"{design.run_name}_n10").exists()
 
     result = evaluate(
         design, n_events=10, seed=1, template=template, root=tmp_path, beyond_baseline=True
     )
     assert result["beyond_baseline"] is True
-    stored = json.loads((tmp_path / design.run_name / "result.json").read_text())
+    stored = json.loads((tmp_path / f"{design.run_name}_n10" / "result.json").read_text())
     assert stored["beyond_baseline"] is True
 
     baseline = evaluate(
@@ -163,3 +163,5 @@ def test_seed_repeats_get_their_own_run_directory():
     base = design_module.BASELINE
     assert run_name(base) == run_name(base, 1) == base.run_name
     assert run_name(base, 3) == base.run_name + "_seed3"
+    assert run_name(base, 1, 100000) == base.run_name
+    assert run_name(base, 3, 500000) == base.run_name + "_n500k_seed3"

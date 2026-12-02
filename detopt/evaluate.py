@@ -56,10 +56,18 @@ class _Clock:
         }
 
 
-def run_name(design: Design, seed: int = 1) -> str:
-    """Run directory name: design.run_name, plus _seed<N> for seeds other than 1 (the
-    seed of every design point; other seeds are repeats that measure the noise)."""
-    return design.run_name if seed == 1 else f"{design.run_name}_seed{seed}"
+DEFAULT_N_EVENTS = 100000  # per sample; the event count of the design scan
+
+
+def run_name(design: Design, seed: int = 1, n_events: int = DEFAULT_N_EVENTS) -> str:
+    """Run directory name: design.run_name, plus _n<events> for an event count other than
+    DEFAULT_N_EVENTS (so runs of different size never overwrite each other), plus _seed<N>
+    for seeds other than 1 (the seed of every design point; other seeds are repeats that
+    measure the noise)."""
+    name = design.run_name
+    if n_events != DEFAULT_N_EVENTS:
+        name += f"_n{n_events // 1000}k" if n_events % 1000 == 0 else f"_n{n_events}"
+    return name if seed == 1 else f"{name}_seed{seed}"
 
 
 def is_current(result: dict, n_events: int, seed: int) -> bool:
@@ -83,7 +91,7 @@ def evaluate(
     A design outside design.BOUNDS is refused unless beyond_baseline is True.
     """
     design.check_allowed(beyond_baseline)
-    run_dir = (root or runs_root()) / run_name(design, seed)
+    run_dir = (root or runs_root()) / run_name(design, seed, n_events)
     result_file = run_dir / "result.json"
 
     if result_file.exists():
@@ -105,7 +113,7 @@ def evaluate(
     result = {
         "design": design.to_dict(),
         "hash": design.hash,
-        "run_name": run_name(design, seed),
+        "run_name": run_name(design, seed, n_events),
         "beyond_baseline": design.beyond_baseline,
         "simulation_version": simulate.SIMULATION_VERSION,
         "analysis_version": analysis.SELECTION_VERSION,

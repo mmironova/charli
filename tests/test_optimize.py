@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 
 def _write(root, design, sigma, seed=1):
-    d = root / run_name(design, seed)
+    d = root / run_name(design, seed, optimize.n_events())
     d.mkdir(parents=True, exist_ok=True)
     (d / "result.json").write_text(json.dumps({
         "n_events": optimize.n_events(), "seed": seed, "analysis_version": analysis.SELECTION_VERSION,
@@ -49,15 +49,13 @@ def test_distances_are_0_at_the_baseline_and_1_at_the_aggressive_bound():
     assert optimize.design_at([0, 0, 0]) == BASELINE
 
 
-def test_grid_is_3x4x4_at_the_scan_values_in_a_fixed_order():
-    import scan
-
+def test_grid_is_3x3x3_in_distance_in_a_fixed_order():
     grid = optimize.grid_designs()
-    assert len(grid) == len(set(grid)) == 48 and grid == optimize.grid_designs()
-    on_axis = [g for g in grid if sum(getattr(g, p) != getattr(BASELINE, p) for p in optimize.PARAMS) <= 1]
-    scan_points = {Design(**{**BASELINE.to_dict(), p: v}) for p, vs in scan.SCAN.items() for v in vs}
-    assert len(on_axis) == 9 and set(on_axis) <= scan_points  # 1D-scan results are reused
-    assert all(np.all((optimize.distances(g) >= -1e-9) & (optimize.distances(g) <= 1 + 1e-9)) for g in grid)
+    assert len(grid) == len(set(grid)) == 26 and grid == optimize.grid_designs()
+    assert BASELINE not in grid and Design(**optimize.AGGRESSIVE) in grid
+    for g in grid:
+        d = optimize.distances(g)
+        assert np.allclose(d, np.round(2 * d) / 2, atol=0.01)  # 0, 0.5 or 1 (after rounding)
 
 
 def test_batch_lines_round_trip_exactly():
