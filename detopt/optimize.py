@@ -345,7 +345,9 @@ def report(root: Path | None = None) -> dict:
     s0 = 100 * base["sigma_mu_hcc"]
     ref = ref_point_min(s0)
     noise, n_seeds = noise_sigma(root)
+    seed_mean = 100 * float(np.mean([r["sigma_mu_hcc"] for k in NOISE_SEEDS if (r := result(BASELINE, k, root))]))
     out = {"n_events_per_sample": n_events(), "baseline_sigma": s0, "noise_sigma": noise, "noise_seeds": n_seeds,
+           "baseline_seed_mean": seed_mean,
            "aggressive": AGGRESSIVE, "reference_point": ref.tolist(), "campaigns": {}}
     pooled = {}
     for c in CAMPAIGNS:

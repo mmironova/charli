@@ -63,16 +63,17 @@ def resolution(res, out, tracker, pmin, stem):
     ys = [r["sigma_d0_um"] for d in res.values() for k in ("fullsim", "delphes") for r in d[k + tracker]
           if r["p_gev"] >= pmin]
     xmin = 0.8 if pmin < 1 else 0.8 * pmin
-    ymin, ymax = 0.7 * min(ys), ps.log_headroom(0.7 * min(ys), max(ys), 0.5)
+    ymin, ymax = 0.8 * min(ys), ps.log_headroom(0.8 * min(ys), max(ys), 0.32)
     fr = ps.frame(xmin, 65, ymin, ymax, "Muon momentum [GeV]", "#sigma(d_{0}) [#mum]")
     ps.log_x_labels(fr, [v for v in P_LABELS if v >= xmin], ymin)
-    leg = ps.legend(0.40, 0.50, 0.93, 0.72, size=0.030)
+    # the curves fall from top left to bottom right: the legend sits in the empty bottom left
+    leg = ps.legend(0.19, 0.18, 0.48, 0.40, size=0.032)
     for name, d in res.items():
         p, y, e = arrays(d["fullsim" + tracker], pmin=pmin)
         g = errgraph(p, y, e, COL[name], MARK[name])
         pd, yd, _ = arrays(d["delphes" + tracker], pmin=pmin)
         ps.line(pd, yd, ps.hexcolor(COL[name]), style=2, width=2)
-        leg.AddEntry(g, f"{NAME[name]}: {design_text(d['design'])}", "p")
+        leg.AddEntry(g, NAME[name], "p")
     dash = ps.line([1e3, 2e3], [1, 1], ROOT.kBlack, style=2, width=2)
     gfs = ROOT.TGraph(); gfs.SetMarkerStyle(24); ps.keep(gfs)
     leg.AddEntry(gfs, "Geant4 full simulation", "p")
