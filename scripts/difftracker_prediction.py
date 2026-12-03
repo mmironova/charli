@@ -62,8 +62,8 @@ def choose(fit):
         r = json.loads(p.read_text())
         d = Design.from_layers(r["radius_mm"], r["material_pct"], r["resolution_um"])
         m = bridge.impact_metrics(d.to_dict(), tracks)  # on the card detopt will render
-        candidates.append({"task": p.stem, "lam_effort": r["lam_effort"], "converged": r["converged"],
-                           "design": d.to_dict(), "J": m["J"], "dJ": m["J"] - j_base,
+        candidates.append({"task": p.stem, "lam_effort": r["lam_effort"], "converged": bool(r["converged"]),
+                           "design": d.to_dict(), "J": float(m["J"]), "dJ": float(m["J"] - j_base),
                            "gain": float(1 - np.exp(fit["b"] * (m["J"] - j_base)))})
     best = max(candidates, key=lambda c: c["gain"])
     return best, candidates, j_base
@@ -87,13 +87,13 @@ def main():
     meas_err = float(seed_sd * np.sqrt(1 / N_SEEDS + 1 / len(base)))
     out = {"rule": "largest predicted gain among effortup_<lam>_charm (baseline radii, upgrades only); "
                    f"run only if gain >= {MIN_GAIN}",
-           "fit": fit, "J_baseline": j_base, "chosen": best, "candidates": candidates,
+           "fit": fit, "J_baseline": float(j_base), "chosen": best, "candidates": candidates,
            "prediction": {"sigma_mu_hcc_baseline_mean": float(base.mean()), "sigma_mu_hcc": pred,
                           "sigma_mu_hcc_err_slope": pred_err, "relative_change": float(pred / base.mean() - 1),
                           "expected_measurement_error_rel": meas_err, "seed_scatter_rel": seed_sd,
                           "n_seeds": N_SEEDS, "n_events": N_EVENTS,
-                          "J_inside_scan_range": fit["J_scan_range"][0] <= best["J"] <= fit["J_scan_range"][1]},
-           "run": best["gain"] >= MIN_GAIN}
+                          "J_inside_scan_range": bool(fit["J_scan_range"][0] <= best["J"] <= fit["J_scan_range"][1])},
+           "run": bool(best["gain"] >= MIN_GAIN)}
     dest.write_text(json.dumps(out, indent=1))
     d = Design(**best["design"])
     lines = [f"{d.inner_radius_mm:.9g} {d.material_x0_percent:.9g} {d.hit_resolution_um:.9g} seed={s} outer={format_outer_layers(d)}"
