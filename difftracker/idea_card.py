@@ -148,3 +148,65 @@ def idea_tracker(radius_mm, material_pct, resolution_um, drift_chamber_measures:
         x_over_x0=base.x_over_x0.at[i].set(material_pct / 100.0),
         sigma=base.sigma.at[i].set(resolution_um / 1e6),
     )
+
+
+# --- full model (difftracker.full): every row, barrels and disks, z measurements ---------
+def detector_from_card(text: str, drift_chamber_measures: bool = True):
+    """All rows of a rendered card as a difftracker.full.Detector: barrels (type 1) and
+    disks (type 2), with every measured side (n_meas of them; a side with resolution 0
+    measures nothing) and its stereo angle. drift_chamber_measures=False keeps the drift
+    chamber as material only."""
+    from .full import Detector
+
+    rows = parse_rows(text)
+    m_layer, m_side, m_stereo, m_sigma = [], [], [], []
+    for i, row in enumerate(rows):
+        if not row.measures or (row.label == "DCH" and not drift_chamber_measures):
+            continue
+        for side in range(min(row.n_meas, 2)):
+            if row.reso[side] > 0:
+                m_layer.append(i); m_side.append(side); m_stereo.append(row.stereo[side]); m_sigma.append(row.reso[side])
+    disk = np.array([r.kind == 2 for r in rows])
+    return Detector(
+        is_disk=jnp.asarray(disk),
+        pos=jnp.array([r.r for r in rows], dtype=float),
+        lo=jnp.array([r.zmin for r in rows], dtype=float),
+        hi=jnp.array([r.zmax for r in rows], dtype=float),
+        x_over_x0=jnp.array([r.x_over_x0 for r in rows], dtype=float),
+        m_layer=jnp.array(m_layer, dtype=int),
+        m_side=jnp.array(m_side, dtype=int),
+        m_stereo=jnp.array(m_stereo, dtype=float),
+        m_sigma=jnp.array(m_sigma, dtype=float),
+        b_field=field_tesla(text),
+    )
+
+
+def detector_for_design(design, drift_chamber_measures: bool = True):
+    return detector_from_card(render(design), drift_chamber_measures)
+
+
+def vertex_barrel_layers(det) -> np.ndarray:
+    """Indices of the vertex barrel layers (measuring barrels inside the drift chamber's
+    inner wall, 0.345 m), ordered by radius."""
+    pos, disk = np.asarray(det.pos), np.asarray(det.is_disk)
+    measured = np.zeros(pos.shape, bool)
+    measured[np.asarray(det.m_layer)] = True
+    idx = np.where(~disk & measured & (pos < 0.345))[0]
+    return idx[np.argsort(pos[idx])]
+
+
+def idea_detector(radius_mm, material_pct, resolution_um, drift_chamber_measures: bool = True, base=None):
+    """The full-model IDEA detector with the inner vertex layer set from JAX values
+    (differentiable), units as detopt.design (mm, % X0, um; both sides get the resolution,
+    as the card's template does)."""
+    if base is None:
+        from detopt.design import BASELINE
+
+        base = detector_for_design(BASELINE, drift_chamber_measures)
+    i = int(vertex_barrel_layers(base)[0])
+    on_layer = base.m_layer == i
+    return base._replace(
+        pos=base.pos.at[i].set(radius_mm / 1e3),
+        x_over_x0=base.x_over_x0.at[i].set(material_pct / 100.0),
+        m_sigma=jnp.where(on_layer, resolution_um / 1e6, base.m_sigma),
+    )

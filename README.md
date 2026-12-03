@@ -160,8 +160,9 @@ the later measurements, as in Delphes' `SolTrack`; the small-arc lever arm
 geometry straight from the card (`difftracker/idea_card.py`: 5 vertex layers, 112
 drift-chamber layers, silicon wrapper, preshower, beam pipe and passive material), so
 it uses the same detector as `detopt`. `idea_tracker(radius_mm, material_pct,
-resolution_um)` is differentiable in the three design parameters. Not included: energy
-loss, z measurements, disks, hit inefficiency, pattern recognition.
+resolution_um)` is differentiable in the three design parameters. This transverse model
+(`difftracker/model.py`) is the θ ≈ 90° limit of the full model below. Not included in either:
+energy loss, hit inefficiency, pattern recognition.
 
 It is the fast tier of the study: thousands of designs per second and gradients, for
 parameters and layouts the physics chain cannot afford to scan; `detopt.evaluate`
@@ -189,6 +190,18 @@ expected error with the real hits (baseline) the Geant4 width is within ±5 % at
 Geant4 hits scatter by 0.7-1.2 µm around the true trajectory and carry a constant 1.1 µm
 offset (independent of p and φ), not yet understood. Energy loss is not a factor for d0:
 about 1.5 MeV up to the drift chamber (0.15 % at 1 GeV).
+
+Full model (`difftracker/full.py`): the five track parameters (d0, φ0, κ, z0, cot θ), every row
+of the card's `DetectorGeometry` (barrels and disks, `idea_card.detector_from_card`), each measured
+side with its stereo angle (vertex z, drift-chamber stereo layers, disk rφ and R), and both
+scattering components, at any polar angle. It reproduces Delphes' own errors over μ and π,
+0.5-50 GeV, θ = 10-90°, baseline and `bad` designs: d0, z0, φ0 and cot θ to 0.02 %, the curvature
+to 0.01 % (median; up to 1.7 % where Delphes rescales its stored error to its smeared track).
+`idea_detector(radius_mm, material_pct, resolution_um)` is its differentiable inner-layer design;
+value and gradient over 256 tracks take 0.25 s on one core.
+
+    ./run.sh python scripts/delphes_error_grid.py     # Delphes' errors, one particle per (p, θ) point (10 s)
+    python scripts/difftracker_delphes_grid.py         # full model against them
 
 Analytic sensitivities at the baseline (θ = 90°; elasticity = % change of σ(d0) per
 % change of the parameter):
