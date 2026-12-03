@@ -11,14 +11,26 @@ signed curvature kappa = 0.2998 B / pT (1/m). Its azimuth at radius r is
     phi(r) = phi0 + asin( (kappa (r^2 + d0^2) + 2 d0) / (2 r (1 + kappa d0)) ),
 
 so a layer measuring r*phi with resolution sigma_i contributes the row
-A_i = d(r*phi)/d(d0, phi0, kappa) at (0, 0, kappa). Multiple scattering in material at
-radius r_j (Highland, for the projected angle) changes the azimuthal direction by
-theta0_j / sin(theta) and displaces every later measurement by
-(s_i - s_j) * that angle / cos(psi_i), with s the transverse arc length and psi the
-angle between the track and the radial direction. The material path length grows as
-1 / (sin(theta) cos(psi_j)). The covariance of the measurements is
+A_i = d(r*phi)/d(d0, phi0, kappa) at (0, 0, kappa).
 
-    V_ik = sigma_i^2 delta_ik + sum_j theta_j^2 l_ij l_kj ,   l_ij = lever arm,
+Multiple scattering in material at radius r_j (Highland, projected angle theta0_j, with
+the material path length x / (sin(theta) cos(psi_j)), psi the angle between the track and
+the radial direction) has two independent components, as in Delphes' SolTrack:
+
+- transverse: the azimuthal direction turns by theta0_j / sin(theta);
+- longitudinal: the polar angle turns by theta0_j, which changes pT by
+  pT * theta0_j * cot(theta), so kappa by -kappa * theta0_j * cot(theta).
+
+Beyond r_j the track is a new circle through the same point. Its parameters are
+differentiated with respect to each kick (exactly, by automatic differentiation of
+the circle through a point with a given direction and curvature), and a later
+measurement moves by l_ij = A_i . d(params)/d(kick_j). For small arcs the transverse
+lever arm is (s_i - s_j) / cos(psi_i), s the transverse arc length; at low momentum
+the exact form matters (at 1 GeV in IDEA the small-arc form underestimates sigma_d0 by
+about 25 %, through spurious d0 information from the drift chamber). The covariance of
+the measurements is
+
+    V_ik = sigma_i^2 delta_ik + sum_j kick_j^2 l_ij l_kj ,
 
 and the track-parameter covariance is the generalised least-squares result
 C = (A^T V^-1 A)^-1, which is what an optimal fit or a Kalman filter achieves.
@@ -73,10 +85,27 @@ def simple_tracker(radii, sigma, x_over_x0, beampipe_radius, beampipe_x_over_x0,
 
 
 def highland_theta0(p, x_over_x0, mass=MUON_MASS):
-    """Projected multiple-scattering angle (rad) for momentum p (GeV), material x/X0."""
+    """Projected multiple-scattering angle (rad) for momentum p (GeV), material x/X0
+    (Highland, PDG form with beta^2 in the logarithm, as Delphes' SolTrack)."""
     x = jnp.clip(x_over_x0, 1e-12, None)
     beta = p / jnp.sqrt(p**2 + mass**2)
-    return 0.0136 / (beta * p) * jnp.sqrt(x) * jnp.clip(1.0 + 0.038 * jnp.log(x), 0.0, None)
+    return 0.0136 / (beta * p) * jnp.sqrt(x) * jnp.clip(1.0 + 0.038 * jnp.log(x / beta**2), 0.0, None)
+
+
+def _params_after_kick(r, kappa, d_psi, d_krel):
+    """(d0, phi0, kappa) of the circle that leaves the reference circle (0, 0, kappa) at
+    radius r with its direction turned by d_psi and its curvature scaled by 1 + d_krel."""
+    phi_r = jnp.arcsin(kappa * r / 2.0)
+    psi = 2.0 * phi_r + d_psi                    # direction of motion at r, plus the kick
+    k2 = kappa * (1.0 + d_krel)
+    x, y = r * jnp.cos(phi_r), r * jnp.sin(phi_r)
+    cx, cy = x - jnp.sin(psi) / k2, y + jnp.cos(psi) / k2   # centre: (d0 + 1/k)(-sin phi0, cos phi0)
+    s = jnp.sign(k2)
+    return jnp.array([s * jnp.hypot(cx, cy) - 1.0 / k2, jnp.arctan2(s * cy, s * cx) - jnp.pi / 2, k2])
+
+
+# d(params)/d(transverse kick), d(params)/d(relative curvature change), each shape (3,)
+_kick_derivatives = jax.jacfwd(_params_after_kick, argnums=(2, 3))
 
 
 def _phi(params, r):
@@ -111,20 +140,20 @@ def _geometry(trk: Tracker, pt, theta):
         hl_m = trk.half_length if trk.half_length is not None else jnp.full(trk.radii.shape, jnp.inf)
         hl_s = jnp.concatenate([hl_p, hl_m])
     reach_s = _reach(trk, r_s, hl_s, kappa, theta)
-
-    def psi(r):  # angle between the track and the radial direction
-        return jnp.arcsin(jnp.clip(kappa * r / 2.0, -0.999, 0.999))
-
-    def arc(r):  # transverse arc length from the origin
-        return jnp.where(jnp.abs(kappa) > 1e-9, 2.0 * psi(r) / jnp.where(jnp.abs(kappa) > 1e-9, kappa, 1.0), r)
+    r_s_safe = jnp.where(reach_s, r_s, 1e-3)
 
     sin_t = jnp.sin(theta)
     p = pt / sin_t
-    path = x_s / (sin_t * jnp.cos(psi(r_s)))
-    # Azimuthal kick per scatterer: projected angle / sin(theta).
-    kick = jnp.where(reach_s, highland_theta0(p, path) / sin_t, 0.0)
-    lever = jnp.clip(arc(trk.radii)[:, None] - arc(r_s)[None, :], 0.0, None) / jnp.cos(psi(trk.radii))[:, None]
-    lever = jnp.where(reach_m[:, None], lever, 0.0)
+    cos_psi = jnp.cos(jnp.arcsin(jnp.clip(kappa * r_s_safe / 2.0, -0.999, 0.999)))
+    theta0 = jnp.where(reach_s, highland_theta0(p, x_s / (sin_t * cos_psi)), 0.0)
+
+    # Exact (linear-order) effect of each scatterer's kicks on every later measurement.
+    d_psi, d_krel = jax.vmap(lambda r: _kick_derivatives(r, kappa, 0.0, 0.0))(r_s_safe)  # (n_s, 3) each
+    later = (r_s[None, :] < trk.radii[:, None]) & reach_m[:, None]
+    lever = jnp.concatenate([jnp.where(later, jac @ d_psi.T, 0.0), jnp.where(later, jac @ d_krel.T, 0.0)], axis=1)
+    # Transverse kick: direction turns by theta0 / sin(theta); longitudinal kick:
+    # dpT / pT = theta0 cot(theta), i.e. relative curvature change -theta0 cot(theta).
+    kick = jnp.concatenate([theta0 / sin_t, theta0 * jnp.cos(theta) / sin_t])
     return jac, sigma, lever, kick, kappa
 
 

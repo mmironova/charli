@@ -89,13 +89,22 @@ def main(ref_path=None):
     print(f"reference: {ref_path if ref else 'none found (analytic only)'}")
     for name, r in result.items():
         print(f"\n{name}  {r['design']}")
-        print(f"{'p':>6} {'analytic':>9}" + ("  delphes  d.err   fullsim  ana/delphes ana/fullsim" if "delphes" in r else ""))
+        # ana/d.err: against Delphes' own mean ErrorD0 (same quantity, no sampling noise);
+        # ana/G4: against the Geant4 width (+- its bootstrap error). The full-card Geant4 fit
+        # is not reliable at 1 GeV (drift-chamber hit association, fullsim/fit.py); use the
+        # vertex + wrapper ("vtxwrap") columns there.
+        has_ref = bool(r.get("delphes"))
+        print(f"{'p':>6} {'analytic':>9}" + ("  delphes  d.err   G4 width   ana/d.err ana/G4 |  vtxwrap: analytic d.err  G4 width   ana/d.err ana/G4"
+                                             if has_ref else ""))
         for i, a in enumerate(r["analytic"]):
             line = f"{a['p_gev']:6.1f} {a['sigma_d0_um']:9.2f}"
-            if "delphes" in r and r["delphes"]:
+            if has_ref:
                 dl, fs = r["delphes"][i], r["fullsim"][i]
-                line += (f"  {dl['sigma_d0_um']:7.2f}  {dl['mean_d0_err_um']:5.2f}  {fs['sigma_d0_um']:7.2f}"
-                         f"  {a['sigma_d0_um'] / dl['sigma_d0_um']:11.3f} {a['sigma_d0_um'] / fs['sigma_d0_um']:11.3f}")
+                av, dv, fv = r["analytic_vtxwrap"][i], r["delphes_vtxwrap"][i], r["fullsim_vtxwrap"][i]
+                line += (f"  {dl['sigma_d0_um']:7.2f}  {dl['mean_d0_err_um']:5.2f}  {fs['sigma_d0_um']:6.2f}±{fs['sigma_d0_um_err']:.2f}"
+                         f"  {a['sigma_d0_um'] / dl['mean_d0_err_um']:6.3f} {a['sigma_d0_um'] / fs['sigma_d0_um']:6.3f}"
+                         f" |  {av['sigma_d0_um']:16.2f} {dv['mean_d0_err_um']:5.2f}  {fv['sigma_d0_um']:6.2f}±{fv['sigma_d0_um_err']:.2f}"
+                         f"  {av['sigma_d0_um'] / dv['mean_d0_err_um']:6.3f} {av['sigma_d0_um'] / fv['sigma_d0_um']:6.3f}")
             print(line)
 
     out = RUNS / "_difftracker"
@@ -122,8 +131,14 @@ def plot(result, path):
             ax.plot(p, [x["sigma_d0_um"] for x in r["delphes"]], "s", color="#c4572a", label="Delphes (width)")
             ax.plot(p, [x["mean_d0_err_um"] for x in r["delphes"]], "x", color="#c4572a", label="Delphes (own error)")
         if r.get("fullsim"):
-            ax.errorbar(p, [x["sigma_d0_um"] for x in r["fullsim"]], yerr=[x["sigma_d0_um_err"] for x in r["fullsim"]],
+            # full card from 2 GeV only: the 1 GeV full-card fit is not reliable (see main)
+            fs = [(pp, x) for pp, x in zip(p, r["fullsim"]) if pp >= 2]
+            ax.errorbar([pp for pp, _ in fs], [x["sigma_d0_um"] for _, x in fs], yerr=[x["sigma_d0_um_err"] for _, x in fs],
                         fmt="o", color="#333333", ms=4, label="Geant4 (width)")
+        if r.get("fullsim_vtxwrap"):
+            ax.errorbar(p, [x["sigma_d0_um"] for x in r["fullsim_vtxwrap"]],
+                        yerr=[x["sigma_d0_um_err"] for x in r["fullsim_vtxwrap"]],
+                        fmt="o", mfc="none", color="#333333", ms=4, label="Geant4, DCH as material")
         d = r["design"]
         ax.set_title(f"{name}: {d['inner_radius_mm']:.1f} mm, {d['material_x0_percent']:.3f} % X$_0$, "
                      f"{d['hit_resolution_um']:.1f} $\\mu$m", fontsize=9)
