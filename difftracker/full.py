@@ -188,3 +188,6 @@ def resolutions(det: Detector, pt, theta=jnp.pi / 2, mass=MUON_MASS):
 
 # Vectorised over arrays of (pT, theta) of the same shape.
 resolutions_batch = jax.vmap(resolutions, in_axes=(None, 0, 0, None))
+
+# Vectorised over arrays of (pT, theta, mass) of the same shape.
+resolutions_batch_mass = jax.vmap(resolutions, in_axes=(None, 0, 0, 0))
