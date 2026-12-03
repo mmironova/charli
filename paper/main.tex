@@ -209,11 +209,36 @@ edge, the area cost is what keeps them compact}
 \begin{figure}[t]
   \centering
   \includegraphics[width=0.65\textwidth]{physics_bridge}
-  \caption{\todo{caption}}
+  \caption{Expected uncertainty on $\mu_{c\bar c}$ from the full chain (\textsc{Delphes},
+  retrained tagger, fit; $5\times10^5$ events per sample) against the geometric-mean
+  $\sigma_{d_0}$, $\sigma_{z_0}$ that the analytic model gives for the charm-track sample on
+  the same card. Circles: the layer-1 scan (seed~1, MC statistical uncertainty); crosses:
+  further seeds of the baseline; line: fit $\ln\sigma(\mu)=a+bJ$, dotted where extrapolated.
+  Square: the five-layer design chosen by the frozen rule (mean of four seeds, standard error);
+  open diamond: its prediction, fixed before the run (the baseline mean scaled by $e^{b\Delta J}$,
+  with the uncertainty from $b$). \todo{restyle to paper quality}}
   \label{fig:bridge}
 \end{figure}
-\todo{five-layer optimised designs through detopt.evaluate: needs the card template to
-vary all five layers, and several seeds per design to resolve a few-\% change}
+
+\paragraph{Full-chain check of an optimised design.}
+% scripts/difftracker_prediction.py; prediction.json frozen before the job
+% (sha256 386d83d2...), job 62506387, 4 seeds x 500k events, ~410 CPU-h.
+Before running the full chain on any design found by the optimiser, we fixed which design
+would be run and what the model predicts for it. The rule takes, among the upgrades-only
+technology-effort optima at the baseline radii, the one with the largest predicted gain: it
+upgrades layers 1--3 to \tbc{0.075\%}\,$X_0$ and \tbc{2\,µm} and leaves layers 4--5 at the
+baseline. The model lowers $J$ by \tbc{0.37}, which lies outside the range of the layer-1 scan
+($\Delta J$ up to \tbc{0.25}), and the fitted slope predicts
+$\Delta\sigma(\mu)/\sigma(\mu)=\tbc{-5.2\pm1.1\%}$. Four seeds of the full chain give
+$\tbc{-3.6\pm0.95\%}$ against the six baseline seeds, \tbc{1.1}$\sigma$ from the prediction.
+Because each seed uses the same events and random numbers for every design, a comparison
+seed by seed with baseline seeds 1--4, which was not part of the frozen rule, is more precise:
+$\tbc{-2.8\pm0.4\%}$, \tbc{2.0}$\sigma$ from the prediction. The improvement is real
+(\tbc{7}$\sigma$ in the paired comparison), but its size corresponds to an elasticity of
+\tbc{0.08--0.10} instead of the \tbc{$0.14\pm0.03$} fitted on the layer-1 scan. Either the
+response flattens beyond the scanned range, or an improvement in layers 2--3 is worth less to
+the tagger per unit of $J$ than one in layer 1. \todo{decide whether to test this with a
+layer-2--3-only design}
 
 %-------------------------------------------------------------------------------
 \section{Outlook}

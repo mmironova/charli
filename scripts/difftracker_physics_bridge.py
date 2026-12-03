@@ -10,8 +10,10 @@ repeats that measure the seed-to-seed scatter (sample and tagger training). For 
 design, difftracker.full computes the geometric-mean sigma_d0 and sigma_z0 of the charm
 track sample on the same rendered card (difftracker.idea_card.detector_for_design), i.e.
 J of difftracker.vertex. Fits ln sigma(mu_cc) = a + b J (b: elasticity of sigma(mu_cc)
-with respect to the impact-parameter resolution), and compares the residual scatter with
-the seed scatter.
+with respect to the impact-parameter resolution) on the layer-1 scan only, and compares the
+residual scatter with the seed scatter. Five-layer designs (outer_layers set, the full-chain
+check of scripts/difftracker_prediction.py) are kept out of the fit and drawn separately,
+with the frozen prediction ($DETOPT_RUNS/_difftracker/prediction.json) if it exists.
 
 Writes $DETOPT_RUNS/_difftracker/physics_bridge.json and .pdf/.png. Pure Python + JAX;
 about a second per design on one core.
@@ -67,13 +69,15 @@ def main(n_events=500000):
         out.append({"run_name": d["run_name"], "seed": d["seed"], "design": d["design"], **m,
                     "sigma_mu_hcc": d["sigma_mu_hcc"], "sigma_mu_hcc_mcstat": d["sigma_mu_hcc_mcstat"],
                     "beyond_baseline": d.get("beyond_baseline", False)})
-    scan = [r for r in out if r["seed"] == 1]
+    scan = [r for r in out if r["seed"] == 1 and not r["design"].get("outer_layers")]
     J = np.array([r["J"] for r in scan]); y = np.log([r["sigma_mu_hcc"] for r in scan])
     b, a = np.polyfit(J, y, 1)
     resid = y - (a + b * J)
     # seed scatter: designs with more than one seed
     by_design = collections.defaultdict(list)
     for r in out:
+        if r["design"].get("outer_layers"):
+            continue
         by_design[json.dumps(r["design"], sort_keys=True)].append(r)
     seed_sd = [float(np.std(np.log([r["sigma_mu_hcc"] for r in v]), ddof=1)) for v in by_design.values() if len(v) > 2]
     mcstat = float(np.median([r["sigma_mu_hcc_mcstat"] / r["sigma_mu_hcc"] for r in scan]))
@@ -100,12 +104,25 @@ def plot(scan, out, a, b, dest):
     y = np.array([r["sigma_mu_hcc"] for r in scan]) * 100
     e = np.array([r["sigma_mu_hcc_mcstat"] for r in scan]) * 100
     ax.errorbar(x, y, e, fmt="o", color=SERIES[0], ms=4, lw=1, label="detopt scan (seed 1, MC stat.)")
-    rep = [r for r in out if r["seed"] > 1]
+    rep = [r for r in out if r["seed"] > 1 and not r["design"].get("outer_layers")]
     if rep:
         ax.plot([np.sqrt(r["gm_d0_um"] * r["gm_z0_um"]) for r in rep], [r["sigma_mu_hcc"] * 100 for r in rep], "x",
                 color=SERIES[1], ms=6, label="same design, seeds 2-6")
     xs = np.linspace(x.min(), x.max(), 50)
     ax.plot(xs, 100 * np.exp(a) * xs ** b, "-", color="0.4", lw=1.5, label=rf"$\sigma(\mu) \propto \bar\sigma^{{{b:.2f}}}$")
+    vtx5 = [r for r in out if r["design"].get("outer_layers")]
+    if vtx5:
+        x5 = np.sqrt(vtx5[0]["gm_d0_um"] * vtx5[0]["gm_z0_um"])
+        y5 = np.array([r["sigma_mu_hcc"] for r in vtx5]) * 100
+        ax.errorbar([x5], [y5.mean()], [y5.std(ddof=1) / np.sqrt(len(y5))], fmt="s", color=SERIES[1], ms=5, lw=1,
+                    label=f"five-layer design, mean of {len(y5)} seeds")
+        pf = dest / "prediction.json"
+        if pf.exists():
+            pr = json.loads(pf.read_text())["prediction"]
+            ax.errorbar([x5 * 0.985], [pr["sigma_mu_hcc"] * 100], [pr["sigma_mu_hcc_err_slope"] * 100], fmt="D",
+                        mfc="none", color="0.25", ms=5, lw=1, label="frozen prediction (slope unc.)")
+        xs = np.linspace(min(x.min(), x5), x.max(), 50)
+        ax.plot(xs, 100 * np.exp(a) * xs ** b, ":", color="0.4", lw=1)
     ax.set_xlabel(r"difftracker geometric-mean $\sigma_{d_0,z_0}$, charm tracks [$\mu$m]")
     ax.set_ylabel(r"$\sigma(\mu_{c\bar c})$ [%]")
     for s in ("top", "right"):
