@@ -1,0 +1,212 @@
+\documentclass[11pt,a4paper]{article}
+% Skeleton of the difftracker methods paper. Numbers marked \tbc{} are provisional (from the
+% runs of 2026-12-03, $DETOPT_RUNS/_difftracker/); every figure is made by a script in
+% scripts/ and copied here by `make figures` (see paper/README.md).
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[margin=2.5cm]{geometry}
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\tbc}[1]{\textcolor{orange}{#1}}
+\newcommand{\dz}{d_0}
+\newcommand{\zz}{z_0}
+\graphicspath{{figures/}}
+
+\title{Differentiable optimisation of a vertex detector layout:\\
+the IDEA vertex detector at FCC-ee}
+\author{\todo{authors}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\todo{Write last.} We present an analytic, differentiable model of the track-parameter
+covariance of a silicon vertex detector in a solenoid, including exact propagation of
+multiple-scattering kicks, $z$ measurements, stereo layers and disks, written in JAX. It
+reproduces the covariance of the \textsc{Delphes} \texttt{TrackCovariance} module to
+\tbc{0.02\%} for all five helix parameters over $10^\circ < \theta < 90^\circ$, and the
+impact-parameter resolution of a \textsc{Geant4} simulation of the IDEA vertex detector to
+\tbc{2--13\%}. Its gradients let all \tbc{15} radius, material and resolution parameters of
+the five IDEA vertex barrel layers be optimised together, at \tbc{$\sim$1\,s} per gradient
+over a charm-jet track sample. We map the trade-off between impact-parameter resolution,
+silicon area and sensor-technology effort, and evaluate thin-film sensors for the
+outer layers.
+\end{abstract}
+
+%-------------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+% Positioning. Classic analytic track-resolution formulae: Gluckstern; their extension to
+% multiple scattering everywhere. Fast-simulation design tools: LiC Detector Toy, tkLayout,
+% Delphes TrackCovariance. Physics-driven vertex optimisation at Higgs factories with full
+% or fast simulation + flavour tagging: CEPC, FCC-ee (BNL group, Ntounis et al.). Automated
+% optimisation of trackers: EIC (AI-assisted, multi-objective Bayesian), RL and meta-learning
+% for instrument design, MODE's end-to-end differentiable programming programme.
+% Our contribution: an analytic, differentiable covariance (gradients exact, cheap) over the
+% full multi-layer parameter space, validated against Delphes and Geant4, tied to the
+% physics through a charm-track objective and to costs through explicit trade-off fronts.
+The resolution of a tracking detector on the track parameters follows, at the level of a
+linearised least-squares fit, from its layout: the positions of the measurements, their
+resolutions, and the material that scatters the particle between them. Closed-form
+expressions go back to Gluckstern~\cite{Gluckstern:1963ng}, with multiple scattering in all
+layers treated in Ref.~\cite{Drasal:2018zij}. Fast-simulation tools built on such
+calculations, such as the LiC Detector Toy~\cite{Valentan:2009bp},
+tkLayout~\cite{Bianchi:2014mpa} and the \texttt{TrackCovariance} module of
+\textsc{Delphes}~\cite{deFavereau:2013fsa,Bedeschi:2022rnj}, are standard for comparing
+layouts.
+
+At future Higgs factories the vertex detector is chosen for flavour tagging. Recent studies
+scan the vertex-detector parameters and propagate them through flavour-tagging and
+Higgs-coupling analyses with full or fast
+simulation~\cite{Li:2025kes,Abidi:2025mdw,Ntounis:2025itg}. Such scans vary a few parameters
+at a time. Automated, multi-objective optimisation of tracking systems has been explored for
+the EIC~\cite{Fanelli:2022kro,AID2E:2024gyl}, and reinforcement and meta-learning for
+instrument design~\cite{Qasim:2024rgm,Borisyak:2026jhk}; end-to-end differentiable
+optimisation of particle-physics instruments is the programme of
+MODE~\cite{MODE:2022znx}. \todo{one-line characterisation of each, checked against the papers}
+
+Here we make the covariance calculation itself differentiable. \todo{contributions list:
+(i) model with exact MS propagation, z and disks; (ii) validation against Delphes and
+Geant4; (iii) per-layer sensitivities; (iv) gradient-based optimisation of 15 parameters
+with physics-weighted objective and explicit costs; (v) thin-film scenario.}
+The detector is the vertex detector of the IDEA concept~\cite{IDEAStudyGroup:2025gbt} for
+FCC-ee~\cite{FCC:2025lpp}, whose requirements are summarised in Ref.~\cite{Ilg:2025iaj}.
+
+%-------------------------------------------------------------------------------
+\section{Analytic, differentiable track covariance}
+\label{sec:model}
+\subsection{Helix, measurements and material}
+% 5-parameter helix (d0, phi0, kappa, z0, cot theta), barrels (r phi and z or stereo) and
+% disks (r phi and r); reach rules; derivatives of measured coordinates w.r.t. parameters
+% at the crossing (by arc length); generalised least squares C = (A^T V^-1 A)^-1.
+\todo{equations}
+
+\subsection{Multiple scattering}
+% Highland with log(x / beta^2) and the true mass~\cite{Lynch:1990sq,ParticleDataGroup:2022pth};
+% path length 1/sin theta (barrels) or 1/|cos theta| (disks); each kick is propagated
+% exactly: the new helix through the scattering point, differentiated with respect to the
+% transverse and longitudinal kick angles. The straight-line lever arm used before
+% underestimated sigma_d0 by 23% at 1 GeV and gave spurious d0 information from the drift
+% chamber; with exact propagation the model matches Delphes to 0.1%.
+\todo{equations; why the linear lever arm fails at low p}
+
+\subsection{Implementation}
+% JAX~\cite{jax2018github}: jit, vmap over tracks, gradients by automatic differentiation;
+% gradient-safe branches; unreached measurements carry zero rows. Single-core timing:
+% one value and gradient over 256 tracks, 1.1 s.
+\todo{implementation details and timing table}
+
+%-------------------------------------------------------------------------------
+\section{Validation}
+\label{sec:validation}
+\subsection{Against \textsc{Delphes}}
+% scripts/delphes_error_grid.py + difftracker_delphes_grid.py: muons and pions,
+% p = 0.5--50 GeV, theta = 10--90 deg, two designs: all five errors to 0.02%.
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{delphes_grid}
+  \caption{Track-parameter errors of the analytic model (lines) and of \textsc{Delphes}
+  (crosses) for muons in the IDEA baseline, and their ratio. \todo{caption}}
+  \label{fig:delphes}
+\end{figure}
+
+\subsection{Against \textsc{Geant4}}
+% IDEA_o1_v03 in k4geo (DD4hep~\cite{Frank:2014zya}, Geant4~\cite{GEANT4:2002zbu},
+% Key4hep~\cite{Key4hep:2022jnk}), single muons, truth-seeded circle fit: Geant4 2-13% above.
+% Real radii (middle barrel 131 mm vs 141 mm in the card) explain 1-2%; open: +1.1 um
+% offset of the hit residuals. Energy loss: ~1.5 MeV, negligible for d0.
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.7\textwidth]{validation}
+  \caption{Transverse impact-parameter resolution at $\theta \approx 90^\circ$ against
+  momentum: analytic model, \textsc{Delphes} and \textsc{Geant4}. \todo{caption}}
+  \label{fig:geant4}
+\end{figure}
+\todo{resolve or bound the 1.1 µm Geant4 offset; middle-barrel radius 130 vs 141 mm}
+
+%-------------------------------------------------------------------------------
+\section{Physics-weighted objective and sensitivities}
+\label{sec:sensitivity}
+% Track sample: charged particles from charm-hadron decays in Z(nunu)H(cc) at 240 GeV
+% (odd events only; even events train the tagger in the detopt chain); 256 tracks.
+% J = (<ln sigma_d0> + <ln sigma_z0>)/2; dJ = 0.01 is a 1% better resolution on every track.
+% Elasticities dJ/dln(x) per layer: radius 0.457, material 0.117, resolution 0.249 for L1;
+% all outer-layer elasticities < 0.07 (Table).
+\begin{table}[t]
+  \centering
+  \small
+  \input{figures/elasticities.tex}
+  \caption{Elasticities $\partial \ln\sigma / \partial \ln x$ of the geometric-mean
+  impact-parameter resolutions of charm-decay tracks with respect to each layer's radius,
+  material and hit resolution, at the IDEA baseline. \todo{caption}}
+  \label{tab:elasticities}
+\end{table}
+
+%-------------------------------------------------------------------------------
+\section{Optimisation}
+\label{sec:optimisation}
+\subsection{Design space and costs}
+% Bounds with sources (detopt/design.py VERTEX_*): envelope 13.7--340 mm, 1.6 mm gaps,
+% material 0.075--0.66% X0 (inner), 0.25--0.886% (outer); resolution 2--6 um (inner),
+% 3--14.4 um (outer). Lengths scale with radius. Costs: silicon area lam ln(A/A0);
+% technology effort lam sum ln(baseline/value), at whose optimum each free elasticity = lam.
+% L-BFGS-B~\cite{Byrd:1995lbfgsb} from the baseline and random starts.
+\todo{text}
+
+\subsection{Trade-off fronts}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fronts}
+  \caption{\todo{caption}}
+  \label{fig:fronts}
+\end{figure}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{allocations}
+  \caption{\todo{caption}}
+  \label{fig:allocations}
+\end{figure}
+\todo{results once the fronts are in; radii-only without cost pushes L2--L5 to the envelope
+edge, the area cost is what keeps them compact}
+
+\subsection{Thin-film sensors}
+% No measured MIP performance exists for thin-film trackers (best a-Si:H S/N ~5,
+% \cite{Menichelli:2020xvy,Menichelli:2022hng,Aleksan:1990tx,Kim:2022xfg}). Projected:
+% ~1% X0, < 10 um \cite{Metcalfe:2014nma}, ~100x cheaper \cite{Hoeferkamp:2022qwg}.
+% Comparison: ITS3-like 0.075-0.09% \cite{IDEAStudyGroup:2025gbt,Abdelrahman:2025vkk};
+% ATLASPix3 \cite{Andreazza:2025lwd,Ustuner:2025zus}.
+% Result: thin film in L4--5 at 1% X0 and 10 um costs +1.6% in resolution; in L1 +43%,
+% L1--3 +107%. Inner thin film would need <~0.3% X0 and 3 um to match the baseline.
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.65\textwidth]{thinfilm}
+  \caption{\todo{caption}}
+  \label{fig:thinfilm}
+\end{figure}
+
+%-------------------------------------------------------------------------------
+\section{From impact-parameter resolution to $\sigma(\mu_{c\bar c})$}
+\label{sec:physics}
+% Compare the analytic sigma_d0 trends with the detopt scan of sigma(mu_cc) over
+% (r1, material, resolution); run 3--5 difftracker-optimised designs through
+% detopt.evaluate (Delphes + retrained tagger + fit).
+\todo{after the detopt scan and evaluation of the optimised designs}
+
+%-------------------------------------------------------------------------------
+\section{Outlook}
+\label{sec:outlook}
+\todo{disks and the forward region; pattern-recognition and long-lived-particle
+constraints the covariance does not capture; follow-up with $H\to c\bar c$ directly in the
+objective; other detectors (CLD, CEPC, EIC).}
+
+\bibliographystyle{unsrtnat}  % JHEP.bst (not in TeX Live) for submission
+\bibliography{references}
+\end{document}
