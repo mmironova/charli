@@ -27,6 +27,7 @@ run only with `--beyond-baseline` and are labelled `"beyond_baseline": true` in 
 | Fit inputs → σ(μ_cc) and its MC statistical error | `detopt/fit.py` | working, tested |
 | Orchestration and caching | `detopt/evaluate.py` | working, tested |
 | 1D scans and seed repeats | `scripts/scan.py` | working; first scan running |
+| Fast analytic d0/pT resolution of the whole IDEA tracker, differentiable (JAX) | `difftracker/`, `scripts/difftracker_*.py` | working, tested; Delphes/Geant4 comparison not yet run |
 | Multi-objective optimisation and grid reference | `detopt/optimize.py`, `slurm/optimize.sh`, `scripts/optimize_plots.py` | working, tested on an analytic stand-in; not yet run |
 
 Each stub raises `NotImplementedError` with a note on what to build.
@@ -146,3 +147,38 @@ Run (each step submits a batch and a follow-up step; resumable at any time):
     ./run.sh python -m detopt.optimize status
     ./run.sh python -m detopt.optimize report
     python3 scripts/optimize_plots.py   # LCG view, plots into $DETOPT_RUNS/_optimize/plots
+
+## Fast analytic model (difftracker)
+
+`difftracker/` is a differentiable (JAX) version of the track-parameter covariance that
+Delphes' `TrackCovariance` computes: optimal-fit resolution of (d0, φ0, curvature) from
+the measurement errors and multiple scattering (Highland) of every barrel layer, exact
+circle geometry and crossing angles, polar angle through path length. It reads the
+geometry straight from the card (`difftracker/idea_card.py`: 5 vertex layers, 112
+drift-chamber layers, silicon wrapper, preshower, beam pipe and passive material), so
+it uses the same detector as `detopt`. `idea_tracker(radius_mm, material_pct,
+resolution_um)` is differentiable in the three design parameters. Not included: energy
+loss, z measurements, disks, hit inefficiency, pattern recognition.
+
+It is the fast tier of the study: thousands of designs per second and gradients, for
+parameters and layouts the physics chain cannot afford to scan; `detopt.evaluate`
+stays the reference for σ(μ_cc). Nothing in `detopt` imports it.
+
+    pip install -r requirements-fast.txt
+    python -m pytest tests/test_difftracker.py          # 15 tests, ~20 s, skipped without JAX
+    python scripts/difftracker_validation.py             # analytic vs Delphes vs Geant4 d0 resolution
+    python scripts/difftracker_sensitivity.py            # gradients, exchange rates, analytic 1D scans
+
+`difftracker_validation.py` overlays `$DETOPT_RUNS/_fullsim/d0_resolution.json`
+(`fullsim/fit.py`) when it exists: Geant4 and Delphes widths and Delphes' own mean d0
+error, for the designs in `fullsim/designs.txt`, θ averaged over the gun's 80–100°.
+Outputs go to `$DETOPT_RUNS/_difftracker/`.
+
+Analytic sensitivities at the baseline (θ = 90°; elasticity = % change of σ(d0) per
+% change of the parameter):
+
+| p [GeV] | σ(d0) [µm] | radius | material | resolution | 1 mm inwards ≈ |
+|---|---|---|---|---|---|
+| 1 | 11.0 | 0.63 | 0.13 | 0.16 | −0.12 % X₀ or −0.84 µm |
+| 10 | 2.95 | 0.22 | 0.04 | 0.30 | −0.12 % X₀ or −0.16 µm |
+| 50 | 1.93 | 0.05 | 0.00 | 0.32 | −0.26 % X₀ or −0.03 µm |

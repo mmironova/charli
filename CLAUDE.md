@@ -10,6 +10,9 @@ Everything else serves that one command.
 - Run anything that needs Key4hep through the container: `./run.sh <command>`.
 - `setup.sh` holds the image name, the pinned Key4hep release and the output path.
 - Pure-Python code and `tests/` run without the container; `tests/test_simulate.py` needs it.
+- `difftracker/` (fast analytic model) needs JAX (`requirements-fast.txt`), not Key4hep; its
+  tests skip without JAX. It reads the same card as `detopt`; keep it in sync with the card,
+  and never let `detopt` import it.
 - Generator-level events are made once (`detopt/generate.py`, into `$DETOPT_GEN` on scratch) and shared
   by every design. Never regenerate them per design.
 

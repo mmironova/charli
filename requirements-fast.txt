@@ -1,0 +1,9 @@
+# Extra packages for difftracker/ (the fast analytic model), tested with Python 3.13.
+# Not needed by detopt. Install into the environment you run difftracker in, e.g.
+#   pip install -r requirements-fast.txt
+# (inside the Key4hep container: pip install --target "$DETOPT_PYLIB" -r requirements-fast.txt,
+# if the release's Python is recent enough for these wheels).
+jax==0.12.1
+optax==0.2.9
+matplotlib
+scipy
