@@ -110,6 +110,7 @@ class Problem(NamedTuple):
     lam_area: float = 0.0          # + lam * ln(silicon area / baseline area)
     lam_effort: float = 0.0        # + lam * technology effort (see technology_effort)
     scale_length: bool = True
+    area_weight: tuple = (1.0,) * N_LAYERS  # cost per m^2 of each layer relative to silicon
 
 
 def technology_effort(x, s, prob: Problem):
@@ -158,11 +159,13 @@ def _pack(r, x, s, prob: Problem):
     return np.concatenate(parts), bounds
 
 
-def silicon_area_m2(layout: Layout, radius_mm, scale_length: bool = True):
-    """Barrel silicon area of the five layers, 2 pi r (hi - lo) (lengths scale with r)."""
+def silicon_area_m2(layout: Layout, radius_mm, scale_length: bool = True, weight=None):
+    """Barrel sensor area of the five layers, sum of w_k 2 pi r_k (hi_k - lo_k) (lengths
+    scale with r; weights w_k = 1 by default, see Problem.area_weight)."""
     r = jnp.asarray(radius_mm) / 1e3
     scale = r / layout.r0 if scale_length else jnp.ones(N_LAYERS)
-    return jnp.sum(2 * jnp.pi * r * (layout.hi0 - layout.lo0) * scale)
+    w = jnp.ones(N_LAYERS) if weight is None else jnp.asarray(weight)
+    return jnp.sum(w * 2 * jnp.pi * r * (layout.hi0 - layout.lo0) * scale)
 
 
 def optimise(metrics, prob: Problem, layout: Layout | None = None, starts=None, n_random: int = 3,
@@ -170,13 +173,14 @@ def optimise(metrics, prob: Problem, layout: Layout | None = None, starts=None, 
     """L-BFGS-B from the baseline and n_random random layouts; returns the best result as
     a dict (radius_mm, material_pct, resolution_um, metrics, costs, every start's loss).
     The area cost needs the layout."""
-    area0 = float(silicon_area_m2(layout, prob.fixed[0], prob.scale_length)) if layout is not None else 1.0
+    # reference: the baseline layout, all silicon, so that a cheaper technology lowers the cost
+    area0 = float(silicon_area_m2(layout, VERTEX_BASELINE["radius_mm"], prob.scale_length)) if layout is not None else 1.0
 
     def loss(u):
         r, x, s = _unpack(u, prob)
         out = metrics(r, x, s)["J"]
         if prob.lam_area:
-            out = out + prob.lam_area * jnp.log(silicon_area_m2(layout, r, prob.scale_length) / area0)
+            out = out + prob.lam_area * jnp.log(silicon_area_m2(layout, r, prob.scale_length, prob.area_weight) / area0)
         if prob.lam_effort:
             out = out + prob.lam_effort * technology_effort(x, s, prob)
         return out
@@ -202,8 +206,38 @@ def optimise(metrics, prob: Problem, layout: Layout | None = None, starts=None, 
     r, x, s = (np.asarray(v) for v in _unpack(jnp.asarray(best.x), prob))
     m = {k: float(v) for k, v in metrics(jnp.asarray(r), jnp.asarray(x), jnp.asarray(s)).items()}
     area = float(silicon_area_m2(layout, r, prob.scale_length)) if layout is not None else float("nan")
+    w_area = float(silicon_area_m2(layout, r, prob.scale_length, prob.area_weight)) if layout is not None else float("nan")
     return {"radius_mm": r.tolist(), "material_pct": x.tolist(), "resolution_um": s.tolist(), "metrics": m,
-            "material_sum_pct": float(np.sum(x)), "area_m2": area,
+            "material_sum_pct": float(np.sum(x)), "area_m2": area, "weighted_area_m2": w_area,
             "effort": float(technology_effort(jnp.asarray(x), jnp.asarray(s), prob)),
             "loss": float(best.fun), "loss_per_start": runs,
             "converged": bool(best.success), "message": str(best.message)}
+
+
+# --- thin-film sensor scenario -----------------------------------------------------------
+# No thin-film (TFT, a-Si:H, IGZO, organic, perovskite) tracking sensor has a measured MIP
+# efficiency, spatial resolution or material budget (literature search, 2026-12-03): the
+# best measured MIP signal-to-noise of a-Si:H is about 5 [Menichelli et al.,
+# arXiv:2002.10848 p.2; Front. Phys. 10 (2022) 943306]. The scenario therefore uses the
+# projections of the thin-film tracker concept [Metcalfe et al., arXiv:1411.1794]:
+#   - material ~1 % X0 per layer: "approximately 50 um ... roughly 6 g/cm3 and would be
+#     approximately 0.01 radiation lengths per layer" [p.5];
+#   - resolution "better than 10 um" [p.2] (pixels "can easily be scaled under 10 um", p.5);
+#     10 um is the conservative value, the scan also covers 3 and 5 um;
+#   - cost "100 times less than that of Si-CMOS" [Snowmass Novel Sensors, arXiv:2202.11828
+#     Sec. 5 p.8], i.e. an area-cost weight of 0.01 per m^2 relative to silicon.
+# Comparison: the IDEA ultra-light inner option, 0.075 % X0 per layer [arXiv:2502.21223 p.11];
+# ITS3 ~0.09 % X0 [arXiv:2510.11463 p.3]; the card's outer barrels, 0.443 % X0.
+THIN_FILM = {"material_x0_percent": 1.0, "hit_resolution_um": 10.0, "area_cost_weight": 0.01}
+THIN_FILM_LAYERS = {"l1": (0,), "inner": (0, 1, 2), "l4": (3,), "l5": (4,), "outer": (3, 4), "all": (0, 1, 2, 3, 4)}
+
+
+def thin_film_values(layers, material_pct=THIN_FILM["material_x0_percent"],
+                     resolution_um=THIN_FILM["hit_resolution_um"], base=None):
+    """(radius_mm, material_pct, resolution_um, area_weight) with the given layers (0-based)
+    replaced by thin-film sensors."""
+    r, x, s = (np.array(v, dtype=float) for v in (base or baseline_values()))
+    w = np.ones(N_LAYERS)
+    i = list(layers)
+    x[i], s[i], w[i] = material_pct, resolution_um, THIN_FILM["area_cost_weight"]
+    return r, x, s, w

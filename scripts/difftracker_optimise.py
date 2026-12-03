@@ -13,7 +13,11 @@ decay products by default, all tracks as a cross-check). Tasks:
 - area_<lam>_<tracks>: radii free (technology at the baseline), cost lam * ln(area / area0);
 - effort_<lam>_<tracks>: material and resolution free (radii at the baseline), cost
   lam * sum ln(baseline / value);
-- full_<lam_area>_<lam_effort>_charm: everything free, both costs.
+- full_<lam_area>_<lam_effort>_charm: everything free, both costs;
+- thinfilm_scan_charm: thin-film sensors (difftracker.vertex.THIN_FILM, projected values) in
+  some layers at the baseline radii, J against their material and resolution;
+- thinfilm_<layers>_<lam>_charm: those layers thin film (1 % X0, 10 um, area cost 0.01 of
+  silicon), radii free with the area cost (compare area_<lam>_charm).
 
 Each task writes $DETOPT_RUNS/_difftracker/optimise/<task>.json and is skipped if that file
 exists. Workers are separate processes pinned to one core each, single-threaded. A task
@@ -37,6 +41,10 @@ LAM_AREA = (0.0, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2)
 LAM_EFFORT = (0.005, 0.01, 0.02, 0.03, 0.05, 0.08, 0.12, 0.2)
 FULL_LAM_AREA = (0.005, 0.02, 0.05)
 FULL_LAM_EFFORT = (0.01, 0.02, 0.05, 0.1)
+THIN_FILM_OPT = ("outer", "all")
+THIN_FILM_LAM = (0.005, 0.02, 0.05)
+THIN_FILM_SCAN_MATERIAL = (0.075, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
+THIN_FILM_SCAN_RESOLUTION = (3.0, 5.0, 10.0)
 
 
 def tasks():
@@ -48,6 +56,9 @@ def tasks():
                  "lam_area": 0.0, "lam_effort": lam, "tracks": t} for lam in LAM_EFFORT]
     out += [{"name": f"full_{la:g}_{le:g}_charm", "kind": "optimise", "free": ["radius", "material", "resolution"],
              "lam_area": la, "lam_effort": le, "tracks": "charm"} for la in FULL_LAM_AREA for le in FULL_LAM_EFFORT]
+    out.append({"name": "thinfilm_scan_charm", "kind": "thinfilm_scan", "tracks": "charm"})
+    out += [{"name": f"thinfilm_{w}_{lam:g}_charm", "kind": "optimise", "free": ["radius"], "lam_area": lam,
+             "lam_effort": 0.0, "tracks": "charm", "thin_film": w} for w in THIN_FILM_OPT for lam in THIN_FILM_LAM]
     return out
 
 
@@ -82,8 +93,28 @@ def run(task, n_random=3, maxiter=200):
             g = jax.jit(jax.grad(f, argnums=(0, 1, 2)))(r, x, s)
             result[f"elasticity_{q}"] = {name: (np.asarray(gv) * np.asarray(v)).tolist()
                                          for name, gv, v in zip(("radius", "material", "resolution"), g, (r, x, s))}
+    elif task["kind"] == "thinfilm_scan":
+        f = jax.jit(metrics)
+        r, x, s = (jnp.asarray(v) for v in vertex.baseline_values())
+        result["baseline"] = {k: float(v) for k, v in f(r, x, s).items()}
+        result["thin_film"] = vertex.THIN_FILM
+        result["material_pct"], result["resolution_um"] = THIN_FILM_SCAN_MATERIAL, THIN_FILM_SCAN_RESOLUTION
+        result["scan"] = {}
+        for w, layers in vertex.THIN_FILM_LAYERS.items():
+            rows = []
+            for res_um in THIN_FILM_SCAN_RESOLUTION:
+                row = []
+                for mat in THIN_FILM_SCAN_MATERIAL:
+                    r, x, s, _ = vertex.thin_film_values(layers, mat, res_um)
+                    row.append({k: float(v) for k, v in f(jnp.asarray(r), jnp.asarray(x), jnp.asarray(s)).items()})
+                rows.append(row)
+            result["scan"][w] = {"layers": list(layers), "metrics": rows}
     else:
-        prob = vertex.default_problem(free=task["free"], lam_area=task["lam_area"], lam_effort=task["lam_effort"])
+        kw = {}
+        if task.get("thin_film"):
+            r, x, s, w = vertex.thin_film_values(vertex.THIN_FILM_LAYERS[task["thin_film"]])
+            kw = {"fixed": (r, x, s), "area_weight": tuple(w)}
+        prob = vertex.default_problem(free=task["free"], lam_area=task["lam_area"], lam_effort=task["lam_effort"], **kw)
         result.update(vertex.optimise(metrics, prob, layout=layout, n_random=n_random, maxiter=maxiter))
     result["n_tracks"] = N_TRACKS
     result["seconds"] = time.time() - t0

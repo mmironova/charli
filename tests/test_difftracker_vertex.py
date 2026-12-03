@@ -57,3 +57,11 @@ def test_optimiser_improves_and_respects_bounds(layout):
     assert r[0] >= 13.7 - 1e-6 and r[-1] <= 340 + 1e-6 and np.all(np.diff(r) >= 1.6 - 1e-6)
     for vals, b in ((res["material_pct"], prob.material_bounds), (res["resolution_um"], prob.resolution_bounds)):
         assert np.all(np.asarray(vals) >= b[:, 0] - 1e-9) and np.all(np.asarray(vals) <= b[:, 1] + 1e-9)
+
+
+def test_thin_film_values_and_weighted_area(layout):
+    r, x, s, w = vertex.thin_film_values(vertex.THIN_FILM_LAYERS["outer"])
+    assert np.allclose(x[3:], vertex.THIN_FILM["material_x0_percent"]) and np.allclose(s[:3], 3.0)
+    full_area = vertex.silicon_area_m2(layout, r)
+    weighted = vertex.silicon_area_m2(layout, r, weight=w)
+    assert weighted < full_area and np.isclose(vertex.silicon_area_m2(layout, r, weight=np.ones(5)), full_area)

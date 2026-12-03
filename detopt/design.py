@@ -142,8 +142,15 @@ VERTEX_MIN_GAP_MM = 1.6
 #       normal incidence [IDEA p.9] (the target of <= 0.3 % X0 per layer is for every
 #       layer [VXD p.2]); upper, twice the card's 0.443 % X0, as FCC's heavier variation
 #       does for the inner layers [fcccfg].
+#       No per-layer % X0 of these modules is published: the FCC Feasibility Study gives
+#       "about 1% of a radiation length at normal incidence" for the whole outer vertex
+#       detector [arXiv:2505.00272 p.142], i.e. ~0.5 % per layer, inside the bounds.
 #       resolution 3 to 14.4 um: lower, the 3 um requirement [VXD Table 1 p.2] (the card's
 #       middle-barrel value); upper, binary readout of the 50 um pitch, 50 / sqrt(12).
+#       Measured ATLASPix3 (150 um thick, DESY telescope): upper bounds 11.4 / 12.5 um for
+#       one- / two-pixel clusters in the 50 um direction [Andreazza et al., JINST 20 (2025)
+#       C08010 p.3], 10.6 um for ATLASPix3.1 [arXiv:2501.16887 p.4]; the card's 7 um outer
+#       barrel is below what is measured.
 VERTEX_LAYER_BOUNDS = {
     "material_x0_percent": ((0.075, 0.66),) * 3 + ((0.25, 0.886),) * 2,
     "hit_resolution_um": ((2.0, 6.0),) * 3 + ((3.0, 14.4),) * 2,
