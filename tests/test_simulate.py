@@ -11,6 +11,7 @@ import math
 import os
 import shutil
 import time
+from pathlib import Path
 
 import pytest
 
@@ -79,13 +80,13 @@ def test_100_events_of_every_sample_in_under_a_minute(tmp_path):
     manifest = json.loads((tmp_path / "baseline" / "sim" / "manifest.json").read_text())
     assert set(manifest["samples"]) == {s.name for s in samples.SAMPLES}
     for name, info in manifest["samples"].items():
-        assert info["events"] == N_EVENTS, name
+        assert info["events"] == N_EVENTS * samples.BY_NAME[name].events_scale, name
         assert 0 < info["effective_cross_section_pb"] <= info["cross_section_pb"], name
 
     assert len(files) == len(samples.SAMPLES)
     for path in files:
         events = _events(path)
-        assert len(events) == N_EVENTS, path
+        assert len(events) == N_EVENTS * samples.BY_NAME[Path(path).parent.name].events_scale, path
         assert sum(len(e.get("EFlowTrack")) for e in events) > 0, path
         assert sum(len(e.get("RecoMCLink")) for e in events) > 0, path
         assert all(len(e.get("Particle")) > 0 for e in events), path
@@ -119,3 +120,41 @@ def test_seed_fixes_the_smearing(tmp_path):
     assert [_tracks(e) for e in a] == [_tracks(e) for e in b]
     assert [_mc(e) for e in a] == [_mc(e) for e in c]
     assert [_tracks(e) for e in a] != [_tracks(e) for e in c]
+
+
+def _curvature(event):
+    """(omega, sigma(omega)) of each track: the drift chamber measures it, so a vertex
+    detector change barely moves it when the random numbers are the same."""
+    return [(s.omega, math.sqrt(s.covMatrix[5]))
+            for t in event.get("EFlowTrack") for s in list(t.getTrackStates())[:1]]
+
+
+def _photon_energies(event):
+    return [p.getEnergy() for p in event.get("EFlowPhoton")]
+
+
+def test_designs_with_the_same_seed_share_their_random_numbers(tmp_path):
+    """Common random numbers: the radius changes which layers forward tracks cross (the
+    layer length is fixed), which used to shift the random stream for the rest of the job."""
+    names = ["wzp6_ee_nunuH_Hcc_ecm240"]
+    far = Design(**{**BASELINE.to_dict(), "inner_radius_mm": 17.5})
+    runs = {}
+    for label, design, seed in (("base", BASELINE, 1), ("far", far, 1), ("other_seed", BASELINE, 2)):
+        runs[label] = _events(simulate(_card(tmp_path, design, label), tmp_path / label, 50, seed=seed,
+                                       sample_names=names)[0])
+
+    def in_step(a_events, b_events):
+        same = total = 0
+        for a, b in zip(a_events, b_events):
+            ta, tb = _curvature(a), _curvature(b)
+            if len(ta) != len(tb):
+                continue
+            total += len(ta)
+            same += sum(abs(x[0] - y[0]) < 0.3 * x[1] for x, y in zip(ta, tb))
+        return same / total
+
+    assert in_step(runs["base"], runs["far"]) > 0.95
+    assert in_step(runs["base"], runs["other_seed"]) < 0.5
+    # modules after the track smearing (calorimeter) are reseeded per event: in step too
+    photons = [_photon_energies(a) == _photon_energies(b) for a, b in zip(runs["base"], runs["far"])]
+    assert sum(photons) >= 0.9 * len(photons)

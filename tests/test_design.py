@@ -57,6 +57,7 @@ def test_evaluate_runs_the_chain_once_and_then_uses_the_cache(tmp_path, monkeypa
     calls = []
 
     monkeypatch.setattr(simulate, "simulate", lambda *a: calls.append("sim") or [])
+    monkeypatch.setattr(analysis, "make_ntuples", lambda *a: calls.append("ntu") or [])
     monkeypatch.setattr(tagger, "train_and_apply", lambda *a: calls.append("tag") or [])
     monkeypatch.setattr(analysis, "make_histograms", lambda *a: calls.append("ana"))
     monkeypatch.setattr(
@@ -67,10 +68,10 @@ def test_evaluate_runs_the_chain_once_and_then_uses_the_cache(tmp_path, monkeypa
     first = evaluate(design, n_events=10, seed=1, template=template, root=tmp_path)
     second = evaluate(design, n_events=10, seed=1, template=template, root=tmp_path)
 
-    assert calls == ["sim", "tag", "ana", "fit"]
+    assert calls == ["sim", "ntu", "tag", "ana", "fit"]
     assert first == second
     assert first["sigma_mu_hcc"] == 0.02
-    stored = json.loads((tmp_path / design.hash / "result.json").read_text())
+    stored = json.loads((tmp_path / f"{design.run_name}_n10" / "result.json").read_text())
     assert stored["design"] == BASELINE
 
 
@@ -127,6 +128,7 @@ def test_evaluate_runs_beyond_baseline_designs_only_when_allowed(tmp_path, monke
     template = tmp_path / "t.tcl"
     template.write_text(TEMPLATE)
     monkeypatch.setattr(simulate, "simulate", lambda *a: [])
+    monkeypatch.setattr(analysis, "make_ntuples", lambda *a: [])
     monkeypatch.setattr(tagger, "train_and_apply", lambda *a: [])
     monkeypatch.setattr(analysis, "make_histograms", lambda *a: None)
     monkeypatch.setattr(fit, "expected_uncertainty", lambda *a: {"sigma_mu_hcc": 0.02})
@@ -134,16 +136,32 @@ def test_evaluate_runs_beyond_baseline_designs_only_when_allowed(tmp_path, monke
     design = Design(**{**BASELINE, "inner_radius_mm": 12.5})
     with pytest.raises(ValueError, match="beyond baseline"):
         evaluate(design, n_events=10, seed=1, template=template, root=tmp_path)
-    assert not (tmp_path / design.hash).exists()
+    assert not (tmp_path / f"{design.run_name}_n10").exists()
 
     result = evaluate(
         design, n_events=10, seed=1, template=template, root=tmp_path, beyond_baseline=True
     )
     assert result["beyond_baseline"] is True
-    stored = json.loads((tmp_path / design.hash / "result.json").read_text())
+    stored = json.loads((tmp_path / f"{design.run_name}_n10" / "result.json").read_text())
     assert stored["beyond_baseline"] is True
 
     baseline = evaluate(
         design_module.BASELINE, n_events=10, seed=1, template=template, root=tmp_path
     )
     assert baseline["beyond_baseline"] is False
+
+
+def test_run_name_shows_the_parameters_and_keeps_rounded_twins_apart():
+    base = design_module.BASELINE
+    assert base.run_name == f"r13.70mm_mat0.330pctX0_res3.00um_{base.hash[:6]}"
+    a, b = Design(14.0, 0.3, 3.0), Design(14.001, 0.3, 3.0)
+    assert a.run_name.split("_")[:3] == b.run_name.split("_")[:3] and a.run_name != b.run_name
+
+
+def test_seed_repeats_get_their_own_run_directory():
+    from detopt.evaluate import run_name
+    base = design_module.BASELINE
+    assert run_name(base) == run_name(base, 1) == base.run_name
+    assert run_name(base, 3) == base.run_name + "_seed3"
+    assert run_name(base, 1, 100000) == base.run_name
+    assert run_name(base, 3, 500000) == base.run_name + "_n500k_seed3"

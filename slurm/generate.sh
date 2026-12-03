@@ -20,4 +20,4 @@ set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 ./run.sh python -m detopt.generate \
     --events-per-sample "${DETOPT_N_EVENTS:-100000}" \
-    --workers "$SLURM_CPUS_PER_TASK"
+    --workers "$SLURM_CPUS_PER_TASK" "$@"

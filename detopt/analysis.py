@@ -7,8 +7,9 @@ Study Ref. [64]); local copy refs/fccnote_hadronic_higgs_3jjdh-6fz97.pdf.
 - Z(ll)H: selection of Section 5.1.
 - Z(nunu)H: analysis II (Section 7), which categorises events with the tagger
   scores directly. Its numeric "kinematics & d_ij" cuts are not given in the
-  note, so the jet cuts of analysis I (Section 6.1) are used, plus analysis II's
-  |cos theta_jj| < 0.85 and fit window.
+  note, so the jet cuts of analysis I are used as in its cutflow (Table 8:
+  15 < E_j1 < 105, 10 < E_j2 < 70 GeV, |cos(phi_j1 - phi_j2)| < 0.999; the text
+  of Section 6.1 differs), plus analysis II's |cos theta_jj| < 0.85 and fit window.
 - Both channels: categories from the summed jet scores K = K1 + K2 (Section
   7.1.2): B/C/S/G-like by the largest component, three purities each (Table 13).
 
@@ -34,6 +35,12 @@ from pathlib import Path
 
 import numpy as np
 
+from . import samples as samples_module
+
+# Bump when the selection or the ntuple content changes: stored ntuples and cached
+# results made with another version are recomputed.
+SELECTION_VERSION = 4
+
 SQRT_S = 240.0
 LUMI_FB = 10800.0  # 10.8 ab^-1, as in the note
 CHANNELS = ("ll", "nunu")
@@ -44,11 +51,25 @@ BINNING = {
     "nunu": {"m_rec": (40.0, 145.0, 21), "m_jj": (60.0, 150.0, 90)},
 }
 
-# Event categories: largest summed score, then purity (note Table 13).
-FLAVOURS = ("B", "C", "S", "G")
-PURITY_EDGES = {"B": (1.1, 1.9), "C": (1.0, 1.8), "S": (1.1, 1.7), "G": (1.2, 1.5)}
+# Event categories: largest summed score, then purity; events led by a class without
+# categories (tau, and u/d for the stock tagger) are not categorised. The stock tagger
+# gives B/C/S/G-like categories with the note's edges (Table 13, PURITY_EDGES); the
+# detopt tagger (b, c, uds, g, tau outputs) gives B/C/Q/G-like ones with edges set per
+# design at fixed signal efficiencies (tagger.PURITY_EFFICIENCIES). PURITY_EDGES["Q"]
+# (= the note's S edges) is only a fallback when a design has too few training events.
+PURITY_EDGES = {"B": (1.1, 1.9), "C": (1.0, 1.8), "S": (1.1, 1.7), "G": (1.2, 1.5), "Q": (1.1, 1.7)}
 PURITIES = ("low", "mid", "high")
 SCORE_CLASSES = ("G", "U", "S", "C", "B", "TAU", "D")  # stock model outputs
+FLAVOURS = ("B", "C", "S", "G")  # stock-tagger categories
+
+
+def category_config() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(score classes, category flavours) of the active tagger."""
+    from . import tagger  # noqa: PLC0415
+
+    if tagger.mode() == "stock":
+        return SCORE_CLASSES, FLAVOURS
+    return tagger.CLASSES, ("B", "C", "Q", "G")
 
 # Fit processes.
 POIS = ("H_bb", "H_cc", "H_gg", "H_WW", "H_ZZ", "H_tautau")
@@ -81,6 +102,8 @@ def process_name(sample: str, higgs_decay: int) -> str | None:
         "wzp6_ee_qqH_Hbb_ecm240": "qqH",
         "wzp6_ee_qqH_Hcc_ecm240": "qqH",
         "wzp6_ee_qqH_Hgg_ecm240": "qqH",
+        "p8_ee_Zqq_missing_ecm240": "Zqq",
+        "p8_ee_WW_missing_ecm240": "WW",
     }
     if sample not in fixed:
         raise KeyError(f"no fit process for sample {sample}")
@@ -165,6 +188,17 @@ int detopt_higgs_decay(const ROOT::VecOps::RVec<edm4hep::MCParticleData>& mc, co
   return -1;
 }
 
+// EDM4hep MCParticles: energy from momentum and mass.
+DetoptTruthVis detopt_truth_visible_mc(const ROOT::RVec<edm4hep::MCParticleData>& mc, double sqrts, double cos_acc) {
+  ROOT::RVec<int> pid, st; ROOT::RVec<float> px, py, pz, e;
+  for (const auto& p : mc) {
+    pid.push_back(p.PDG); st.push_back(p.generatorStatus);
+    px.push_back(p.momentum.x); py.push_back(p.momentum.y); pz.push_back(p.momentum.z);
+    e.push_back(std::sqrt(p.momentum.x * p.momentum.x + p.momentum.y * p.momentum.y + p.momentum.z * p.momentum.z + p.mass * p.mass));
+  }
+  return detopt_truth_visible(pid, st, px, py, pz, e, sqrts, cos_acc);
+}
+
 struct DetoptJJ { float e1 = 0, e2 = 0, n1 = 0, n2 = 0, mjj = 0, mrec = 0, cos_theta = 0, cos_dphi = 0; int lead = 0; };
 
 // Dijet quantities; jets ordered by energy (lead = index of the more energetic jet).
@@ -193,6 +227,9 @@ def _init_root():
     ROOT.gSystem.Load("libFCCAnalyses")
     ROOT.dummyLoader()  # makes the FCCAnalyses headers available to the interpreter
     ROOT.gInterpreter.Declare("using namespace FCCAnalyses;")
+    from . import _rootutil  # noqa: PLC0415
+
+    ROOT.gInterpreter.Declare(_rootutil.MISSING_CPP)
     ROOT.gInterpreter.Declare(_HELPERS_CPP)
     return ROOT
 
@@ -209,7 +246,11 @@ def make_ntuple(sim_file: Path, out_file: Path, channel: str) -> dict:
     from addons.FastJet.jetClusteringHelper import ExclusiveJetClusteringHelper  # noqa: PLC0415
 
     df = ROOT.RDataFrame("events", str(sim_file))
+    df = df.Define("event_in_file", "(int)rdfentry_")
     df = df.Define("higgs_decay", "detopt_higgs_decay(Particle, _Particle_daughters.index)")
+    acc = samples_module.MISSING_FILTER["COS_ACCEPTANCE"]
+    df = df.Define("tvis", f"detopt_truth_visible_mc(Particle, {SQRT_S}, {acc})") \
+           .Define("truth_mrec_vis", "tvis.mrec").Define("truth_cos_vis", "tvis.cos_theta")
     steps = [("all", df)]
     if channel == "ll":
         df = df.Define("zc", f"detopt_z_to_ll(Electron_objIdx.index, Muon_objIdx.index, ReconstructedParticles, {SQRT_S})")
@@ -238,10 +279,9 @@ def make_ntuple(sim_file: Path, out_file: Path, channel: str) -> dict:
         jc = ExclusiveJetClusteringHelper("ReconstructedParticles", 2, "")
         df = jc.define(df)
         df = df.Define("jj", f"detopt_dijet(jet_e, jet_p, jet_theta, jet_phi, jet_nconst, {SQRT_S})")
-        df = df.Filter("event_njet == 2 && jj.e1 > 45 && jj.e1 < 105 && jj.e2 > 20 && jj.e2 < 70")
-        steps.append(("45 < E_j1 < 105, 20 < E_j2 < 70 GeV", df))
-        df = df.Filter("jj.n1 > 10 && jj.n2 > 6"); steps.append(("n_const > 10, 6", df))
-        df = df.Filter("jj.cos_dphi < 0.999"); steps.append(("cos dphi_jj < 0.999", df))
+        df = df.Filter("event_njet == 2 && jj.e1 > 15 && jj.e1 < 105 && jj.e2 > 10 && jj.e2 < 70")
+        steps.append(("15 < E_j1 < 105, 10 < E_j2 < 70 GeV", df))
+        df = df.Filter("std::abs(jj.cos_dphi) < 0.999"); steps.append(("|cos dphi_jj| < 0.999", df))
         df = df.Filter("std::abs(jj.cos_theta) < 0.85"); steps.append(("|cos theta_jj| < 0.85", df))
         df = df.Filter("jj.mrec > 40 && jj.mrec < 145 && jj.mjj > 60 && jj.mjj < 150")
         steps.append(("40 < m_rec < 145, 60 < m_jj < 150 GeV", df))
@@ -250,14 +290,15 @@ def make_ntuple(sim_file: Path, out_file: Path, channel: str) -> dict:
         raise ValueError(f"unknown channel {channel}")
 
     counts = [(name, d.Count()) for name, d in steps]
-    df, score_cols = tagger.add_stock_scores(df, jc.jets, jc.constituents)
-    for cls, col in score_cols.items():
-        df = df.Define(f"j1_{cls}", f"{col}[jj.lead]").Define(f"j2_{cls}", f"{col}[1 - jj.lead]")
+    df, helper = tagger.define_inputs(df, jc.jets, jc.constituents)
+    score_columns = []
+    if tagger.stock_scores_wanted():
+        df, score_columns = tagger.add_stock_scores(df, helper)
     for name in ("e1", "e2", "n1", "n2", "mjj", "mrec", "cos_theta", "cos_dphi"):
         df = df.Define(f"jj_{name}", f"jj.{name}")
-    columns = (["higgs_decay"] + extra
+    columns = (["event_in_file", "higgs_decay", "truth_mrec_vis", "truth_cos_vis"] + extra
                + [f"jj_{n}" for n in ("e1", "e2", "n1", "n2", "mjj", "mrec", "cos_theta", "cos_dphi")]
-               + [f"j{k}_{c}" for k in (1, 2) for c in score_cols])
+               + ["j1_trk", "j2_trk", "j1_jet", "j2_jet"] + score_columns)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     df.Snapshot("events", str(out_file), columns)
     return {name: int(c.GetValue()) for name, c in counts}
@@ -268,8 +309,10 @@ def _ntuple_worker(sim_file: Path, out_file: Path, channel: str, log: Path) -> d
     from . import tagger  # noqa: PLC0415
 
     spec = out_file.with_suffix(".json")
-    key = {"input": str(sim_file), "input_size": sim_file.stat().st_size, "channel": channel,
-           "tagger": tagger.description()}
+    st = sim_file.stat()
+    key = {"input": str(sim_file), "input_size": st.st_size, "input_mtime_ns": st.st_mtime_ns, "channel": channel,
+           "stock_scores": tagger.stock_scores_wanted(), "selection_version": SELECTION_VERSION,
+           "tagger_inputs": [tagger.N_TRACKS, list(tagger.TRACK_FEATURES), list(tagger.JET_FEATURES)]}
     out_file.parent.mkdir(parents=True, exist_ok=True)
     if spec.exists() and out_file.exists():
         saved = json.loads(spec.read_text())
@@ -290,18 +333,29 @@ def _ntuple_worker(sim_file: Path, out_file: Path, channel: str, log: Path) -> d
 
 # --------------------------------------------------------------------------- stage 2
 
-def categorise(scores: dict[str, np.ndarray]) -> np.ndarray:
+def category_edges(run_dir: Path) -> dict[str, tuple[float, float]]:
+    """Purity edges of the active tagger for this design."""
+    from . import tagger  # noqa: PLC0415
+
+    if tagger.mode() == "stock":
+        return dict(PURITY_EDGES)
+    return {**PURITY_EDGES, **{k: tuple(v) for k, v in tagger.purity_edges(run_dir).items()}}
+
+
+def categorise(scores: dict[str, np.ndarray], classes: tuple[str, ...] = SCORE_CLASSES,
+               flavours: tuple[str, ...] = FLAVOURS,
+               edges: dict[str, tuple[float, float]] | None = None) -> np.ndarray:
     """Category index per event from summed jet scores K (note Section 7.1.2).
 
-    flavour index (B, C, S, G) * 3 + purity (low, mid, high); -1 if the largest
-    summed score is U, D or TAU.
+    flavour index * 3 + purity (low, mid, high); -1 if the largest summed score is a
+    class without a category (U, D or TAU for the stock tagger).
     """
-    stacked = np.stack([scores[c] for c in SCORE_CLASSES])
+    stacked = np.stack([scores[c] for c in classes])
     winner = np.argmax(stacked, axis=0)
     cat = np.full(stacked.shape[1], -1, dtype=np.int32)
-    for f_index, flavour in enumerate(FLAVOURS):
-        sel = winner == SCORE_CLASSES.index(flavour)
-        lo, hi = PURITY_EDGES[flavour]
+    for f_index, flavour in enumerate(flavours):
+        sel = winner == classes.index(flavour)
+        lo, hi = (edges or PURITY_EDGES)[flavour]
         k = scores[flavour][sel]
         purity = np.where(k < lo, 0, np.where(k <= hi, 1, 2))
         cat[sel] = f_index * 3 + purity
@@ -309,7 +363,7 @@ def categorise(scores: dict[str, np.ndarray]) -> np.ndarray:
 
 
 def n_categories() -> int:
-    return len(FLAVOURS) * len(PURITIES)
+    return len(category_config()[1]) * len(PURITIES)
 
 
 def bins_per_category(channel: str) -> int:
@@ -352,30 +406,26 @@ def _read_ntuple(path: Path) -> dict[str, np.ndarray]:
     return {k: np.asarray(v) for k, v in ROOT.RDataFrame("events", str(path)).AsNumpy().items()}
 
 
-def make_histograms(tagged_files: list[Path], run_dir: Path, workers: int | None = None) -> Path:
-    """Select ZH candidates and write the fit inputs; returns run_dir/hists/templates.npz.
+def make_ntuples(sim_files: list[Path], run_dir: Path, workers: int | None = None) -> list[Path]:
+    """Stage 1 for every simulated file and channel (in parallel worker processes).
 
-    tagged_files are the simulation outputs (run_dir/sim/<sample>/part_NNN.edm4hep.root);
-    with the stock tagger the scores are computed here.
+    Returns the ntuples run_dir/ntuples/<sample>/<part>_<channel>.root and writes
+    their raw cutflows to run_dir/ntuples/cutflows.json.
     """
     from . import simulate, tagger  # noqa: PLC0415
 
     run_dir = Path(run_dir).resolve()
-    manifest = json.loads((run_dir / "sim" / "manifest.json").read_text())
-    if tagger.mode() == "stock":
+    if tagger.stock_scores_wanted():
         tagger.ensure_stock_model()
-
     jobs = []
-    for f in (Path(t).resolve() for t in tagged_files):
-        sample = f.parent.name
+    for f in (Path(t).resolve() for t in sim_files):
         for channel in CHANNELS:
-            out = run_dir / "ntuples" / sample / f"{f.name.split('.')[0]}_{channel}.root"
-            jobs.append((sample, f, out, channel))
+            jobs.append((f, run_dir / "ntuples" / f.parent.name / f"{f.name.split('.')[0]}_{channel}.root", channel))
 
     errors, lock = [], threading.Lock()
 
     def run(job):
-        sample, f, out, channel = job
+        f, out, channel = job
         try:
             return _ntuple_worker(f, out, channel, out.with_suffix(".log"))
         except Exception as exc:
@@ -387,57 +437,130 @@ def make_histograms(tagged_files: list[Path], run_dir: Path, workers: int | None
         cutflows = list(pool.map(run, jobs))
     if errors:
         raise RuntimeError("analysis ntuples failed:\n" + "\n".join(errors))
+    (run_dir / "ntuples" / "cutflows.json").write_text(
+        json.dumps({str(out): cf for (_, out, _), cf in zip(jobs, cutflows)}, indent=2))
+    return [out for _, out, _ in jobs]
 
-    # Stage 2 runs in the main thread (ROOT).
+
+def _events_per_sim_file(manifest: dict, run_dir: Path) -> dict[str, int]:
+    """Simulated events per output file stem ("<sample>/part_NNN[_sK]")."""
+    out = {}
+    for sample, info in manifest["samples"].items():
+        for part in info["parts"]:
+            for seg in part["segments"]:
+                out[f"{sample}/{Path(seg['output']).name.split('.')[0]}"] = seg["events"]
+    return out
+
+
+def make_histograms(run_dir: Path) -> Path:
+    """Categories and fit bins for every selected event; returns run_dir/hists/templates.npz.
+
+    Scores come from the active tagger: run_dir/tagged/*.npz (detopt) or the stock
+    scores in the ntuples (stock). The tagger's training events (even generator index
+    in its training samples) are not used, and each sample is normalised to the
+    simulated events it contributes. Samples with role "tagger" are not part of the fit.
+    """
+    from . import tagger  # noqa: PLC0415
+
+    run_dir = Path(run_dir).resolve()
+    manifest = json.loads((run_dir / "sim" / "manifest.json").read_text())
+    cutflows = json.loads((run_dir / "ntuples" / "cutflows.json").read_text())
+    classes, flavours = category_config()
+    edges = category_edges(run_dir)
+    events_per_file = _events_per_sim_file(manifest, run_dir)
+
+    offsets = tagger.segment_offsets(run_dir) if tagger.mode() != "stock" else {}
+    used = []
+    for path in sorted(cutflows):
+        p = Path(path)
+        sample, channel = p.parent.name, p.stem.rsplit("_", 1)[1]
+        if samples_module.BY_NAME[sample].role != "tagger":
+            used.append((sample, p, channel))
+    # Simulated events each sample contributes (minus the tagger's training events).
+    scored_events: dict[str, int] = {}
+    scored_fraction: dict[str, float] = {}
+    for sample, p, channel in used:
+        if channel != CHANNELS[0]:
+            continue
+        key = tagger.ntuple_key(p)
+        n = events_per_file[key]
+        if tagger.mode() != "stock":
+            gen = offsets[key] + np.arange(n)
+            n_scored = int((~tagger.training_mask(sample, gen)).sum())
+        else:
+            n_scored = n
+        scored_events[sample] = scored_events.get(sample, 0) + n_scored
+        scored_fraction[key] = n_scored / n if n else 0.0
+
     process_index = {p: i for i, p in enumerate(PROCESSES)}
-    samples = sorted({j[0] for j in jobs})
+    present = set(manifest["samples"])
+    # Inclusive samples whose filtered region is covered by a filtered sample in this run.
+    replaced = {s.overlaps: s.name for s in samples_module.SAMPLES if s.overlaps and s.name in present}
+    filter_check: dict = {ch: {} for ch in CHANNELS}
+    samples = sorted({u[0] for u in used})
     arrays = {"bin": [], "weight": [], "process": [], "channel": [], "sample": []}
     yields: dict = {ch: {} for ch in CHANNELS}
     cutflow_weighted: dict = {ch: {} for ch in CHANNELS}
-    for (sample, f, out, channel), cutflow in zip(jobs, cutflows):
+    for sample, p, channel in used:
         info = manifest["samples"][sample]
-        weight = info["effective_cross_section_pb"] * 1e3 * LUMI_FB / info["events"]
+        weight = info["effective_cross_section_pb"] * 1e3 * LUMI_FB / scored_events[sample]
         cf = cutflow_weighted[channel].setdefault(sample, {})
-        for step, n in cutflow.items():
-            cf[step] = cf.get(step, 0.0) + n * weight
-        d = _read_ntuple(out)
+        for step, n in cutflows[str(p)].items():  # raw counts include training events
+            cf[step] = cf.get(step, 0.0) + n * weight * scored_fraction[tagger.ntuple_key(p)]
+        d = _read_ntuple(p)
         if not d:
             continue
-        scores = {c: d[f"j1_{c}"] + d[f"j2_{c}"] for c in SCORE_CLASSES}
-        cat = categorise(scores)
+        if tagger.mode() == "stock":
+            sc = d
+        else:
+            sc = dict(np.load(tagger.score_path(run_dir, p)))
+        scores = {c: sc[f"j1_{c}"] + sc[f"j2_{c}"] for c in classes}
+        cat = categorise(scores, classes, flavours, edges)
         obs = ({"m_recoil": d["m_recoil"]} if channel == "ll"
                else {"m_rec": d["jj_mrec"], "m_jj": d["jj_mjj"]})
         b = fit_bin(channel, cat, obs)
+        b = np.where(np.isfinite(scores[classes[0]]), b, -1)  # unscored (training) events
         procs = np.array([process_name(sample, int(h)) or "" for h in d["higgs_decay"]])
+        if tagger.mode() != "stock":
+            gen = offsets[tagger.ntuple_key(p)] + d["event_in_file"].astype(np.int64)
+            procs = np.where(tagger.training_mask(sample, gen), "", procs)  # never use training events
+        passes = samples_module.passes_missing_filter(d["truth_mrec_vis"], d["truth_cos_vis"])
+        if sample in replaced:  # this region comes from the filtered sample
+            procs = np.where(passes, "", procs)
+        fc = filter_check[channel].setdefault(sample, {"selected_mc": 0, "failing_mc": 0})
+        fc["selected_mc"] += int((b >= 0).sum())
+        fc["failing_mc"] += int(((b >= 0) & ~passes).sum())
         keep = (b >= 0) & (procs != "")
         n = int(keep.sum())
         arrays["bin"].append(b[keep])
         arrays["weight"].append(np.full(n, weight))
-        arrays["process"].append(np.array([process_index[p] for p in procs[keep]], dtype=np.int16))
+        arrays["process"].append(np.array([process_index[q] for q in procs[keep]], dtype=np.int16))
         arrays["channel"].append(np.full(n, CHANNELS.index(channel), dtype=np.int8))
         arrays["sample"].append(np.full(n, samples.index(sample), dtype=np.int16))
         for c in range(n_categories()):
             in_cat = keep & (cat == c)
-            for p in set(procs[in_cat]):
-                key = f"{FLAVOURS[c // 3]}-like {PURITIES[c % 3]}"
-                yields[channel].setdefault(key, {}).setdefault(p, 0.0)
-                yields[channel][key][p] += float((procs[in_cat] == p).sum() * weight)
+            for q in set(procs[in_cat]):
+                key = f"{flavours[c // 3]}-like {PURITIES[c % 3]}"
+                yields[channel].setdefault(key, {}).setdefault(q, 0.0)
+                yields[channel][key][q] += float((procs[in_cat] == q).sum() * weight)
 
     meta = {
         "note": "doi:10.17181/9pr7y-3v657",
         "lumi_fb": LUMI_FB,
         "channels": list(CHANNELS),
         "binning": {ch: {k: list(v) for k, v in BINNING[ch].items()} for ch in CHANNELS},
-        "categories": [f"{f}-like {p}" for f in FLAVOURS for p in PURITIES],
+        "categories": [f"{f}-like {q}" for f in flavours for q in PURITIES],
         "processes": list(PROCESSES),
         "pois": list(POIS),
         "backgrounds": list(BACKGROUNDS),
         "fixed": list(FIXED),
         "samples": samples,
+        "scored_events": scored_events,
         "n_bins": total_bins(),
         "channel_bins": {ch: [channel_offset(ch), channel_offset(ch) + n_categories() * bins_per_category(ch)]
                          for ch in CHANNELS},
         "tagger": tagger.description(),
+        "purity_edges": {f: list(edges[f]) for f in flavours},
     }
     hists = run_dir / "hists"
     hists.mkdir(parents=True, exist_ok=True)
@@ -445,7 +568,8 @@ def make_histograms(tagged_files: list[Path], run_dir: Path, workers: int | None
     cat_arrays = {k: (np.concatenate(v) if v else np.zeros(0)) for k, v in arrays.items()}
     np.savez_compressed(out, meta=json.dumps(meta), **cat_arrays)
     (hists / "summary.json").write_text(json.dumps(
-        {"meta": meta, "yields": yields, "cutflow_weighted": cutflow_weighted}, indent=2))
+        {"meta": meta, "yields": yields, "cutflow_weighted": cutflow_weighted,
+         "missing_filter_check": filter_check, "replaced_regions": replaced}, indent=2))
     return out
 
 
