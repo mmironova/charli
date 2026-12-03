@@ -109,6 +109,54 @@ EXTENDED_BOUNDS = {
 }
 
 
+# --- All five vertex barrel layers (used by difftracker's layout optimisation only) -------
+# A Design (and detopt.evaluate) varies layer 1 only; these extend its bounds to the other
+# barrel layers of the card (VTXLOW 2-3 at 23.7 and 34.0 mm, VTXHIGH at 141 and 315 mm).
+# Sources as above, plus [IDEA] Table 1 p.10, Table 2 p.11, pp.9, 11, 15.
+#
+# Baseline: the stock card's values (radius mm, % X0, um). The IDEA paper places the middle
+# barrel at 130 mm [IDEA Table 1 p.10] (k4geo o1_v03 hits: 131 mm); the card has 141 mm.
+VERTEX_BASELINE = {
+    "radius_mm": (13.7, 23.7, 34.0, 141.0, 315.0),
+    "material_x0_percent": (100 * 0.000309 / SILICON_X0_M,) * 3 + (100 * 0.000415 / SILICON_X0_M,) * 2,
+    "hit_resolution_um": (3.0, 3.0, 3.0, 3.0, 7.0),
+}
+#
+# Radii: free and ordered inside the vertex volume, at least VERTEX_MIN_GAP_MM apart.
+#   - Inner edge: layer 1's bound, 13.7 mm (12.5 mm beyond baseline), see above.
+#   - Outer edge: 340 mm. The drift chamber starts at 350 mm [IDEA p.15] (its inner wall
+#     at 345 mm in the card); 5 mm are left for the outer barrel's support and services
+#     (an assumption, no source).
+#   - Minimum gap 1.6 mm: the radial offset of the two half-layers of layer 3, 34 and
+#     35.6 mm [IDEA p.9].
+#   - Layer lengths scale with radius (same polar-angle coverage), see difftracker/vertex.py.
+VERTEX_ENVELOPE_MM = (13.7, 340.0)
+VERTEX_ENVELOPE_EXTENDED_MM = (12.5, 340.0)
+VERTEX_MIN_GAP_MM = 1.6
+#
+# Material and resolution per layer (the technology goes with the layer, not its radius):
+#   - Layers 1-3 (inner barrel, MAPS staves): as layer 1 above.
+#   - Layers 4-5 (middle and outer barrel, ATLASpix3-like hybrid modules, 150 x 50 um^2
+#     pixels, 50 um sensors [IDEA p.11]):
+#       material 0.25 to 0.886 % X0: lower, the IDEA stave design's 0.25 % X0 per layer at
+#       normal incidence [IDEA p.9] (the target of <= 0.3 % X0 per layer is for every
+#       layer [VXD p.2]); upper, twice the card's 0.443 % X0, as FCC's heavier variation
+#       does for the inner layers [fcccfg].
+#       No per-layer % X0 of these modules is published: the FCC Feasibility Study gives
+#       "about 1% of a radiation length at normal incidence" for the whole outer vertex
+#       detector [arXiv:2505.00272 p.142], i.e. ~0.5 % per layer, inside the bounds.
+#       resolution 3 to 14.4 um: lower, the 3 um requirement [VXD Table 1 p.2] (the card's
+#       middle-barrel value); upper, binary readout of the 50 um pitch, 50 / sqrt(12).
+#       Measured ATLASPix3 (150 um thick, DESY telescope): upper bounds 11.4 / 12.5 um for
+#       one- / two-pixel clusters in the 50 um direction [Andreazza et al., JINST 20 (2025)
+#       C08010 p.3], 10.6 um for ATLASPix3.1 [arXiv:2501.16887 p.4]; the card's 7 um outer
+#       barrel is below what is measured.
+VERTEX_LAYER_BOUNDS = {
+    "material_x0_percent": ((0.075, 0.66),) * 3 + ((0.25, 0.886),) * 2,
+    "hit_resolution_um": ((2.0, 6.0),) * 3 + ((3.0, 14.4),) * 2,
+}
+
+
 def _within(design: Design, bounds: dict[str, tuple[float, float]]) -> list[str]:
     """Names and values of the parameters outside the given bounds."""
     outside = []

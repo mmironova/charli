@@ -15,7 +15,7 @@ from difftracker import (design_matrix, make_objective, measurement_covariance, 
                          resolutions_vs_pt, simple_tracker, track_covariance)
 from difftracker.idea_card import (idea_tracker, parse_rows, render, tracker_for_design,  # noqa: E402
                                    tracker_from_card)
-from difftracker.model import highland_theta0  # noqa: E402
+from difftracker.model import _geometry, highland_theta0  # noqa: E402
 
 HIGH_PT = 1e6  # GeV: straight track, no scattering to speak of
 
@@ -68,6 +68,46 @@ def test_covariance_matches_toy_monte_carlo():
     v = np.diag(np.full(6, 5e-6**2)) + lever @ np.diag(th0**2) @ lever.T
     fit = np.linalg.solve(a.T @ np.linalg.solve(v, a), a.T @ np.linalg.solve(v, y.T)).T
     assert np.allclose(fit.std(axis=0), np.sqrt(np.diag(track_covariance(trk, pt))), rtol=0.01)
+
+
+def test_exact_lever_arm_is_straight_line_lever_at_high_pt():
+    # A straight track turned by a small angle at r_j moves the r*phi hit at r_i by
+    # (r_i - r_j) times that angle.
+    radii = np.array([0.015, 0.03, 0.05, 0.2, 0.5, 1.0])
+    trk = simple_tracker(radii, 5e-6, 0.005, 0.01, 0.002, 2.0)
+    lever = np.array(_geometry(trk, HIGH_PT, jnp.pi / 2)[2])[:, :7]  # transverse kicks
+    r_s = np.concatenate([[0.01], radii])
+    assert np.allclose(lever, np.clip(radii[:, None] - r_s[None, :], 0, None), atol=1e-9)
+
+
+def test_no_longitudinal_kick_at_ninety_degrees():
+    trk = tracker_for_design(BASELINE)
+    kick = np.array(_geometry(trk, 1.0, jnp.pi / 2)[3])
+    assert np.allclose(kick[kick.size // 2:], 0.0, atol=1e-18)
+
+
+def test_d0_resolution_falls_with_momentum():
+    # The small-arc lever arm made sigma_d0 rise again below 1.1 GeV in IDEA.
+    p = jnp.array([0.3, 0.5, 0.7, 0.9, 1.0, 1.2, 1.5, 2.0, 5.0, 20.0, 50.0])
+    s_d0 = np.array(resolutions_vs_pt(tracker_for_design(BASELINE), p, jnp.pi / 2)[0])
+    assert np.all(np.diff(s_d0) < 0)
+
+
+# Delphes' own mean Track.ErrorD0 [um] (TrackCovariance, KalmanCovT) for single muons,
+# theta uniform in 80-100 degrees, the stock IDEA card at the baseline design:
+# $DETOPT_RUNS/_fullsim/d0_resolution.json (fullsim/run_sim.sh, fullsim/fit.py), 2026-12-02.
+DELPHES_D0_ERR_UM = {  # p [GeV]: (full card, drift chamber as material only)
+    1.0: (14.215, 14.216), 2.0: (8.336, 8.338), 5.0: (4.471, 4.474),
+    10.0: (2.966, 2.975), 20.0: (2.271, 2.315), 50.0: (1.935, 2.055)}
+
+
+@pytest.mark.parametrize("p", sorted(DELPHES_D0_ERR_UM))
+def test_matches_delphes_own_d0_error(p):
+    thetas = np.radians(np.linspace(80, 100, 41))
+    for dch, ref in zip((True, False), DELPHES_D0_ERR_UM[p]):
+        trk = tracker_for_design(BASELINE, drift_chamber_measures=dch)
+        mean = np.mean([float(resolutions(trk, p * np.sin(t), t)[0]) for t in thetas]) * 1e6
+        assert np.isclose(mean, ref, rtol=0.005), (p, dch, mean, ref)
 
 
 def test_unreached_layers_carry_no_information():
