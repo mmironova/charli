@@ -1,4 +1,6 @@
 """difftracker.vertex: five-layer layouts, objective and optimiser. Skipped without JAX."""
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -65,3 +67,17 @@ def test_thin_film_values_and_weighted_area(layout):
     full_area = vertex.silicon_area_m2(layout, r)
     weighted = vertex.silicon_area_m2(layout, r, weight=w)
     assert weighted < full_area and np.isclose(vertex.silicon_area_m2(layout, r, weight=np.ones(5)), full_area)
+
+
+def test_rendered_design_card_matches_vertex_layout(layout):
+    # scripts/difftracker_physics_bridge.py evaluates detopt designs on the rendered card;
+    # at the baseline it must give the vertex layout's J.
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "bridge", Path(__file__).resolve().parents[1] / "scripts" / "difftracker_physics_bridge.py")
+    bridge = importlib.util.module_from_spec(spec); spec.loader.exec_module(bridge)
+    trk = tracks()
+    m = bridge.impact_metrics(dataclasses.asdict(BASELINE), trk)
+    j = vertex.make_metrics(layout, trk)(*(jnp.asarray(v) for v in vertex.baseline_values()))["J"]
+    assert np.isclose(m["J"], float(j), rtol=1e-9)

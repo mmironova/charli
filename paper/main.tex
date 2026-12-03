@@ -198,7 +198,19 @@ edge, the area cost is what keeps them compact}
 % Compare the analytic sigma_d0 trends with the detopt scan of sigma(mu_cc) over
 % (r1, material, resolution); run 3--5 difftracker-optimised designs through
 % detopt.evaluate (Delphes + retrained tagger + fit).
-\todo{after the detopt scan and evaluation of the optimised designs}
+% 51 detopt designs (layer 1 only: r 12.5--17.5 mm, material, resolution; 500k events,
+% retrained tagger): sigma(mu_cc) = 1.89--2.03%; ln sigma(mu) = a + b J gives
+% b = 0.14 (a 10% better IP resolution -> 1.4% better sigma(mu)); residual RMS 1.3%,
+% equal to the seed-to-seed scatter of one design (1.5%, 6 seeds; MC stat. alone 0.8%).
+% So the analytic proxy explains all the design dependence the full chain resolves.
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.65\textwidth]{physics_bridge}
+  \caption{\todo{caption}}
+  \label{fig:bridge}
+\end{figure}
+\todo{five-layer optimised designs through detopt.evaluate: needs the card template to
+vary all five layers, and several seeds per design to resolve a few-\% change}
 
 %-------------------------------------------------------------------------------
 \section{Outlook}

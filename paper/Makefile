@@ -3,7 +3,8 @@
 RUNS ?= $(or $(DETOPT_RUNS),/global/cfs/cdirs/atlas/mironova/detector_opt/outputs)
 D = $(RUNS)/_difftracker
 FIGURES = $(D)/delphes_grid.png $(D)/validation.png $(D)/fronts/fronts.pdf \
-          $(D)/fronts/allocations.pdf $(D)/fronts/thinfilm.pdf $(D)/fronts/elasticities.tex
+          $(D)/fronts/allocations.pdf $(D)/fronts/thinfilm.pdf $(D)/fronts/elasticities.tex \
+          $(D)/physics_bridge.pdf
 
 main.pdf: main.tex references.bib figures
 	pdflatex -interaction=nonstopmode main && bibtex main && pdflatex -interaction=nonstopmode main && pdflatex -interaction=nonstopmode main
