@@ -1,4 +1,6 @@
 import json
+
+import numpy as np
 from pathlib import Path
 
 import pytest
@@ -165,3 +167,74 @@ def test_seed_repeats_get_their_own_run_directory():
     assert run_name(base, 3) == base.run_name + "_seed3"
     assert run_name(base, 1, 100000) == base.run_name
     assert run_name(base, 3, 500000) == base.run_name + "_n500k_seed3"
+
+
+# --- five-layer designs (outer_layers) ---------------------------------------------------
+from detopt.design import (VERTEX_BASELINE, card_text, format_outer_layers,  # noqa: E402
+                           parse_outer_layers)
+
+STOCK_TEXT = STOCK_CARD.read_text()
+FIVE = Design.from_layers((13.7, 20.0, 30.0, 120.0, 300.0), (0.075, 0.1, 0.2, 0.5, 0.6), (2.5, 3.0, 4.0, 5.0, 10.0))
+
+
+def vertex_rows(text):
+    rows = [l.split() for l in text.splitlines() if l.split()[:2] in (["1", "VTXLOW"], ["1", "VTXHIGH"])]
+    return sorted(([float(v) for v in r[2:]] for r in rows), key=lambda r: r[2])
+
+
+def test_three_parameter_designs_keep_their_identity():
+    # existing results are addressed by these: $DETOPT_RUNS/r13.70mm_mat0.330pctX0_res3.00um_1f58ca*
+    assert design_module.BASELINE.hash.startswith("1f58ca")
+    assert set(BASELINE) == {"inner_radius_mm", "material_x0_percent", "hit_resolution_um"}
+    assert Design(**BASELINE).outer_layers is None
+
+
+def test_five_layer_design_with_stock_values_gives_the_stock_geometry():
+    stock = Design.from_layers(*(VERTEX_BASELINE[k] for k in ("radius_mm", "material_x0_percent", "hit_resolution_um")))
+    text = card_text(stock, DEFAULT_TEMPLATE.read_text())
+    assert np.allclose(vertex_rows(text), vertex_rows(STOCK_TEXT), rtol=1e-9, atol=0)
+    assert stock.hash != design_module.BASELINE.hash and "_vtx5_" in stock.run_name
+
+
+def test_five_layer_rows_are_rewritten_and_nothing_else():
+    text = card_text(FIVE, DEFAULT_TEMPLATE.read_text())
+    rows, stock = vertex_rows(text), vertex_rows(STOCK_TEXT)
+    for (r_mm, pct, um), row, ref in zip(FIVE.layers(), rows, stock):
+        scale = r_mm / 1e3 / ref[2]
+        assert np.allclose(row[:2], np.array(ref[:2]) * scale, rtol=1e-8)          # same coverage
+        assert np.isclose(row[2], r_mm / 1e3) and np.isclose(row[3] / row[4], pct / 100)
+        assert row[8] == row[9] == pytest.approx(um * 1e-6) and row[4:8] == ref[4:8] and row[10] == ref[10]
+    other = lambda t: [l for l in t.splitlines() if l.split()[:2] not in (["1", "VTXLOW"], ["1", "VTXHIGH"])]  # noqa: E731
+    assert other(text) == other(STOCK_TEXT)
+
+
+@pytest.mark.parametrize("radii, material, resolution", [
+    ((13.7, 40.0, 30.0, 120.0, 300.0), (0.33,) * 5, (3.0,) * 5),     # not ordered
+    ((13.7, 14.5, 30.0, 120.0, 300.0), (0.33,) * 5, (3.0,) * 5),     # gap < 1.6 mm
+    ((13.7, 23.7, 34.0, 141.0, 345.0), (0.33,) * 5, (3.0,) * 5),     # outside the envelope
+    ((13.7, 23.7, 34.0, 141.0, 315.0), (0.33, 0.33, 0.33, 0.1, 0.44), (3.0,) * 5),  # outer material
+    ((13.7, 23.7, 34.0, 141.0, 315.0), (0.33,) * 5, (3.0, 1.0, 3.0, 3.0, 7.0)),     # resolution
+])
+def test_invalid_five_layer_designs_are_rejected(radii, material, resolution):
+    with pytest.raises(ValueError):
+        Design.from_layers(radii, material, resolution)
+
+
+def test_five_layer_design_round_trips_through_json_and_the_command_line():
+    d = Design(**json.loads(json.dumps(FIVE.to_dict())))
+    assert d == FIVE and d.hash == FIVE.hash
+    assert parse_outer_layers(format_outer_layers(FIVE)) == FIVE.outer_layers
+    assert parse_outer_layers("") is None and format_outer_layers(design_module.BASELINE) == ""
+
+
+def test_evaluate_stores_five_layer_designs(tmp_path, monkeypatch):
+    monkeypatch.setattr(simulate, "simulate", lambda *a: [])
+    monkeypatch.setattr(analysis, "make_ntuples", lambda *a: [])
+    monkeypatch.setattr(tagger, "train_and_apply", lambda *a: [])
+    monkeypatch.setattr(analysis, "make_histograms", lambda *a: None)
+    monkeypatch.setattr(fit, "expected_uncertainty", lambda *a: {"sigma_mu_hcc": 0.02})
+    result = evaluate(FIVE, n_events=10, seed=2, root=tmp_path)
+    run = tmp_path / f"{FIVE.run_name}_n10_seed2"
+    assert Design(**json.loads((run / "design.json").read_text())) == FIVE
+    assert result["design"]["outer_layers"][3] == [300.0, 0.6, 10.0]
+    assert vertex_rows((run / "card.tcl").read_text())[4][2] == pytest.approx(0.3)

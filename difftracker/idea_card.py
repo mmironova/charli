@@ -112,14 +112,9 @@ def tracker_from_card(text: str, drift_chamber_measures: bool = True) -> Tracker
 
 def render(design, template: Path = TEMPLATE) -> str:
     """Card text for a detopt Design (same substitution as detopt.design.render_card)."""
-    from detopt.design import card_values
+    from detopt.design import card_text
 
-    text = template.read_text()
-    for name, value in card_values(design).items():
-        text = text.replace(f"@@{name}@@", value)
-    if "@@" in text:
-        raise ValueError("unfilled placeholders")
-    return text
+    return card_text(design, template.read_text(), str(template))
 
 
 def tracker_for_design(design, drift_chamber_measures: bool = True) -> Tracker:

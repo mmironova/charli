@@ -7,9 +7,11 @@
 #   sbatch --qos=debug --time=00:30:00 --cpus-per-task=256 --array=1 slurm/evaluate_array.sh designs/baseline.txt
 #
 # designs.txt has one design per line:
-#   <inner_radius_mm> <material_x0_percent> <hit_resolution_um> [seed=<N>] [beyond-baseline]
+#   <inner_radius_mm> <material_x0_percent> <hit_resolution_um> [seed=<N>] [outer=<layers>] [beyond-baseline]
 # seed (default 1, the seed of every design point) sets the Delphes smearing and tagger
 # seeds; other seeds are repeats that measure the noise (run directory <name>_seed<N>).
+# outer=r/x/s,r/x/s,r/x/s,r/x/s sets vertex layers 2-5 (a five-layer design, see
+# detopt/design.py; mm, % X0, um), e.g. from difftracker's optimiser.
 # beyond-baseline allows a design outside design.BOUNDS (up to design.EXTENDED_BOUNDS),
 # e.g. "12.5 0.3298 3 beyond-baseline".
 #
@@ -33,10 +35,12 @@ line="${DETOPT_LINE:-$SLURM_ARRAY_TASK_ID}"  # DETOPT_LINE: set by evaluate_node
 read -r radius material resolution extra < <(sed -n "${line}p" "$designs")
 flags=()
 seed=1
+outer=""
 for token in ${extra:-}; do
     case "$token" in
         beyond-baseline) flags+=(--beyond-baseline) ;;
         seed=*) seed="${token#seed=}" ;;
+        outer=*) outer="${token#outer=}" ;;
         *) echo "unknown column '$token' in $designs line $line" >&2; exit 1 ;;
     esac
 done
@@ -50,9 +54,9 @@ outputs="$DETOPT_RUNS"
 work="${DETOPT_SCRATCH_RUNS:?SCRATCH is not set, so DETOPT_SCRATCH_RUNS is empty}"
 
 name=$(./run.sh python -c \
-    'import sys; from detopt.design import Design; from detopt.evaluate import run_name; print(run_name(Design(*map(float, sys.argv[1:4])), int(sys.argv[4]), int(sys.argv[5])))' \
-    "$radius" "$material" "$resolution" "$seed" "$n_events")
-echo "design $radius $material $resolution seed $seed -> $name (work: $work/$name, outputs: $outputs/$name)"
+    'import sys; from detopt.design import Design, parse_outer_layers; from detopt.evaluate import run_name; print(run_name(Design(*map(float, sys.argv[1:4]), parse_outer_layers(sys.argv[6])), int(sys.argv[4]), int(sys.argv[5])))' \
+    "$radius" "$material" "$resolution" "$seed" "$n_events" "$outer")
+echo "design $radius $material $resolution ${outer:+outer $outer }seed $seed -> $name (work: $work/$name, outputs: $outputs/$name)"
 
 # Never recompute: seed scratch with a result already kept on CFS, so evaluate
 # returns it from cache (it still checks that n_events and seed match).
@@ -67,6 +71,7 @@ DETOPT_RUNS="$work" ./run.sh python -m detopt.evaluate \
     --hit-resolution-um "$resolution" \
     --n-events "$n_events" \
     --seed "$seed" \
+    --outer-layers "$outer" \
     ${flags[@]+"${flags[@]}"}
 
 # Copy the summary back to CFS. Bulky files (EDM4hep, ntuples, templates) stay on scratch.

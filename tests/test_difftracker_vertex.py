@@ -81,3 +81,15 @@ def test_rendered_design_card_matches_vertex_layout(layout):
     m = bridge.impact_metrics(dataclasses.asdict(BASELINE), trk)
     j = vertex.make_metrics(layout, trk)(*(jnp.asarray(v) for v in vertex.baseline_values()))["J"]
     assert np.isclose(m["J"], float(j), rtol=1e-9)
+
+
+def test_five_layer_card_is_the_optimiser_detector(layout):
+    # detopt renders a five-layer design (detopt.design.card_text); the card read back must be
+    # the detector difftracker.vertex optimised (radii, scaled lengths, material, resolution).
+    from detopt.design import Design
+    r = np.array([13.7, 20.0, 30.0, 120.0, 300.0]); x = np.array([0.075, 0.1, 0.2, 0.5, 0.6])
+    s = np.array([2.5, 3.0, 4.0, 5.0, 10.0])
+    card = detector_for_design(Design.from_layers(r, x, s))
+    opt = vertex.detector(layout, jnp.asarray(r) / 1e3, jnp.asarray(x) / 100, jnp.asarray(s) / 1e6)
+    for name in ("pos", "lo", "hi", "x_over_x0", "m_sigma"):
+        assert np.allclose(np.asarray(getattr(card, name)), np.asarray(getattr(opt, name)), rtol=1e-8, atol=0), name

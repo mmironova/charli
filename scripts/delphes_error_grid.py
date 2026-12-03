@@ -7,10 +7,12 @@ difftracker.
 One particle per grid point (TrackCovariance's errors are a function of the particle's
 momentum, polar angle and mass only, so no sampling is needed): mu- and pi+ at
 MOMENTA_GEV x THETA_DEG, from the origin, phi = 0. For each design of fullsim/designs.txt
-named on the command line (default: baseline and bad), the card is rendered from
+named on the command line (default: baseline and bad; also vtx5_test, a five-layer design
+with every vertex barrel layer moved, see VTX5_TEST), the card is rendered from
 cards/idea_template.tcl, Delphes (DelphesHepMC3, the pinned Key4hep release) runs on the
 sample, and the errors of the one reconstructed track per event are written, in Delphes'
-units (mm, rad, GeV), to $DETOPT_RUNS/_difftracker/delphes_errors.json.
+units (mm, rad, GeV), to $DETOPT_RUNS/_difftracker/delphes_errors.json (other design
+lists: delphes_errors_<names>.json).
 
 A few hundred single-particle events: seconds of CPU, fine on a login node.
 """
@@ -60,8 +62,14 @@ def write_hepmc(path: Path, points) -> None:
             f.write(ev)
 
 
+# Five-layer check of detopt.design.card_text: every vertex barrel layer changed.
+VTX5_TEST = Design.from_layers((13.7, 20.0, 30.0, 120.0, 300.0), (0.075, 0.1, 0.2, 0.5, 0.6),
+                               (2.5, 3.0, 4.0, 5.0, 10.0))
+DEFAULT_NAMES = ["baseline", "bad"]
+
+
 def designs(names):
-    out = {}
+    out = {"vtx5_test": VTX5_TEST} if "vtx5_test" in names else {}
     for line in (HERE / "fullsim" / "designs.txt").read_text().splitlines():
         if line.strip() and not line.startswith("#"):
             name, r, x0, um = line.split()
@@ -100,9 +108,10 @@ def main(names):
             print(f"{name}: {len(rows)} grid points, {missing} without exactly one track")
     dest = RUNS / "_difftracker"
     dest.mkdir(parents=True, exist_ok=True)
-    (dest / "delphes_errors.json").write_text(json.dumps(result, indent=1))
-    print("wrote", dest / "delphes_errors.json")
+    path = dest / ("delphes_errors.json" if names == DEFAULT_NAMES else f"delphes_errors_{'_'.join(names)}.json")
+    path.write_text(json.dumps(result, indent=1))
+    print("wrote", path)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or ["baseline", "bad"])
+    main(sys.argv[1:] or DEFAULT_NAMES)

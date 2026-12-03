@@ -195,12 +195,16 @@ Full model (`difftracker/full.py`): the five track parameters (d0, φ0, κ, z0, 
 of the card's `DetectorGeometry` (barrels and disks, `idea_card.detector_from_card`), each measured
 side with its stereo angle (vertex z, drift-chamber stereo layers, disk rφ and R), and both
 scattering components, at any polar angle. It reproduces Delphes' own errors over μ and π,
-0.5-50 GeV, θ = 10-90°, baseline and `bad` designs: d0, z0, φ0 and cot θ to 0.02 %, the curvature
-to 0.01 % (median; up to 1.7 % where Delphes rescales its stored error to its smeared track).
+0.5-50 GeV, θ = 10-90°, baseline, `bad` and a five-layer design with every vertex barrel moved
+(`vtx5_test`): d0, z0, φ0 and cot θ to 0.04 %, the curvature to 0.01 % (median; up to 2 % at
+scattered points, the same on every card: Delphes' stored `ErrorC` scatters by up to 0.5 % even
+where the error cannot depend on the particle, e.g. μ against π at 50 GeV; it is computed from the
+generated track, ObsTrk.cc, so the cause is not the smearing, and is not yet understood).
 `idea_detector(radius_mm, material_pct, resolution_um)` is its differentiable inner-layer design;
 value and gradient over 256 tracks take 0.25 s on one core.
 
     ./run.sh python scripts/delphes_error_grid.py     # Delphes' errors, one particle per (p, θ) point (10 s)
+    ./run.sh python scripts/delphes_error_grid.py vtx5_test   # the same for a five-layer card
     python scripts/difftracker_delphes_grid.py         # full model against them
 
 Analytic sensitivities at the baseline (θ = 90°; elasticity = % change of σ(d0) per

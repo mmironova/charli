@@ -74,9 +74,10 @@ def main(path=None):
                   f"p {worst['p_gev']:g} GeV, theta {worst['theta_deg']:g} deg")
     dest = RUNS / "_difftracker"
     dest.mkdir(parents=True, exist_ok=True)
-    (dest / "delphes_grid.json").write_text(json.dumps(res, indent=1))
-    plot(res, dest / "delphes_grid.png")
-    print("wrote", dest / "delphes_grid.json", "and delphes_grid.png")
+    stem = path.stem.replace("delphes_errors", "delphes_grid")  # delphes_errors_X -> delphes_grid_X
+    (dest / f"{stem}.json").write_text(json.dumps(res, indent=1))
+    plot(res, dest / f"{stem}.png")
+    print("wrote", dest / f"{stem}.json", f"and {stem}.png")
 
 
 def plot(res, path):

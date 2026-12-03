@@ -32,7 +32,8 @@ the IDEA vertex detector at FCC-ee}
 covariance of a silicon vertex detector in a solenoid, including exact propagation of
 multiple-scattering kicks, $z$ measurements, stereo layers and disks, written in JAX. It
 reproduces the covariance of the \textsc{Delphes} \texttt{TrackCovariance} module to
-\tbc{0.02\%} for all five helix parameters over $10^\circ < \theta < 90^\circ$, and the
+\tbc{0.04\%} for the impact parameters and angles and \tbc{0.01\%} (median) for the
+curvature over $10^\circ < \theta < 90^\circ$, and the
 impact-parameter resolution of a \textsc{Geant4} simulation of the IDEA vertex detector to
 \tbc{2--13\%}. Its gradients let all \tbc{15} radius, material and resolution parameters of
 the five IDEA vertex barrel layers be optimised together, at \tbc{$\sim$1\,s} per gradient
@@ -109,7 +110,9 @@ FCC-ee~\cite{FCC:2025lpp}, whose requirements are summarised in Ref.~\cite{Ilg:2
 \label{sec:validation}
 \subsection{Against \textsc{Delphes}}
 % scripts/delphes_error_grid.py + difftracker_delphes_grid.py: muons and pions,
-% p = 0.5--50 GeV, theta = 10--90 deg, two designs: all five errors to 0.02%.
+% p = 0.5--50 GeV, theta = 10--90 deg, three cards (baseline, bad, five-layer vtx5_test):
+% d0, z0, phi0, cot theta to 0.04%; curvature 0.01% median, up to 2% scattered points (Delphes'
+% ErrorC scatters even where mass cannot matter; open).
 \begin{figure}[t]
   \centering
   \includegraphics[width=\textwidth]{delphes_grid}

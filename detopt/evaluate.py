@@ -2,6 +2,7 @@
 
     python -m detopt.evaluate --inner-radius-mm 13.7 \
         --material-x0-percent 0.3 --hit-resolution-um 3
+    python -m detopt.evaluate ... --outer-layers 23.7/0.33/3,34/0.33/3,141/0.443/3,315/0.443/7
 
 Designs outside design.BOUNDS but inside design.EXTENDED_BOUNDS only run with
 --beyond-baseline; their result.json has "beyond_baseline": true.
@@ -17,7 +18,7 @@ import time
 from pathlib import Path
 
 from . import analysis, fit, simulate, tagger
-from .design import Design, render_card
+from .design import Design, parse_outer_layers, render_card
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_TEMPLATE = REPO / "cards" / "idea_template.tcl"
@@ -132,6 +133,11 @@ def main() -> None:
     parser.add_argument("--inner-radius-mm", type=float, required=True)
     parser.add_argument("--material-x0-percent", type=float, required=True)
     parser.add_argument("--hit-resolution-um", type=float, required=True)
+    parser.add_argument(
+        "--outer-layers",
+        default="",
+        help="layers 2-5 of a five-layer design: r_mm/x0_pct/res_um,... (default: stock card)",
+    )
     parser.add_argument("--n-events", type=int, default=100)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
@@ -145,6 +151,7 @@ def main() -> None:
         inner_radius_mm=args.inner_radius_mm,
         material_x0_percent=args.material_x0_percent,
         hit_resolution_um=args.hit_resolution_um,
+        outer_layers=parse_outer_layers(args.outer_layers),
     )
     result = evaluate(
         design, args.n_events, args.seed, beyond_baseline=args.beyond_baseline

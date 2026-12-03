@@ -28,13 +28,25 @@ Resolution: the same value is written to both measurement sides of the layer
 Numbers are written with ``CARD_FORMAT`` (9 significant digits, ``%g`` style).
 This reproduces the stock card's own spelling ("0.0137", "0.000309", "3e-06"),
 so rendering ``BASELINE`` gives back the stock card byte for byte.
+
+Five-layer designs
+------------------
+``outer_layers`` (default None) optionally sets the other four vertex barrel layers
+(VTXLOW 2-3, VTXHIGH 1-2), as (radius mm, material % X0, resolution um) each, in the
+same units. These rows have no placeholders (so the template and every three-parameter
+card stay byte for byte as they are); ``card_text`` rewrites them. In a five-layer design
+every vertex barrel's half-length scales with its radius relative to the stock card
+(same polar-angle coverage, as in difftracker.vertex), the innermost layer's included;
+disks, fillers and everything else stay as in the stock card. A three-parameter design
+has the same hash, run name and design.json as before this option existed.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, fields
+import re
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 # Radiation length of silicon as used for every silicon layer of the stock
@@ -151,6 +163,8 @@ VERTEX_MIN_GAP_MM = 1.6
 #       one- / two-pixel clusters in the 50 um direction [Andreazza et al., JINST 20 (2025)
 #       C08010 p.3], 10.6 um for ATLASPix3.1 [arXiv:2501.16887 p.4]; the card's 7 um outer
 #       barrel is below what is measured.
+N_VERTEX_LAYERS = 5
+VERTEX_KEYS = ("radius_mm", "material_x0_percent", "hit_resolution_um")
 VERTEX_LAYER_BOUNDS = {
     "material_x0_percent": ((0.075, 0.66),) * 3 + ((0.25, 0.886),) * 2,
     "hit_resolution_um": ((2.0, 6.0),) * 3 + ((3.0, 14.4),) * 2,
@@ -174,11 +188,32 @@ class Design:
     inner_radius_mm: float
     material_x0_percent: float
     hit_resolution_um: float
+    # layers 2-5: ((radius_mm, material_x0_percent, hit_resolution_um), ...) or None
+    outer_layers: tuple | None = None
 
     def __post_init__(self) -> None:
         outside = _within(self, EXTENDED_BOUNDS)
+        if self.outer_layers is not None:
+            layers = tuple(tuple(float(v) for v in layer) for layer in self.outer_layers)
+            object.__setattr__(self, "outer_layers", layers)
+            outside += _outer_layer_problems(self)
         if outside:
             raise ValueError("; ".join(outside))
+
+    @classmethod
+    def from_layers(cls, radius_mm, material_x0_percent, hit_resolution_um) -> "Design":
+        """A five-layer design from per-layer sequences (layer 1 first)."""
+        r, x, s = (list(map(float, v)) for v in (radius_mm, material_x0_percent, hit_resolution_um))
+        if not len(r) == len(x) == len(s) == N_VERTEX_LAYERS:
+            raise ValueError(f"need {N_VERTEX_LAYERS} values per parameter")
+        return cls(r[0], x[0], s[0], tuple(zip(r[1:], x[1:], s[1:])))
+
+    def layers(self) -> tuple[tuple[float, float, float], ...]:
+        """(radius_mm, material_x0_percent, hit_resolution_um) of all five vertex barrel
+        layers; layers 2-5 from the stock card when outer_layers is None."""
+        first = (self.inner_radius_mm, self.material_x0_percent, self.hit_resolution_um)
+        rest = self.outer_layers or tuple(zip(*(VERTEX_BASELINE[k][1:] for k in VERTEX_KEYS)))
+        return (first,) + tuple(rest)
 
     @property
     def beyond_baseline(self) -> bool:
@@ -194,24 +229,32 @@ class Design:
                 + " (beyond baseline: pass --beyond-baseline to run it anyway)"
             )
 
-    def to_dict(self) -> dict[str, float]:
-        return asdict(self)
+    def to_dict(self) -> dict:
+        """The fields; outer_layers only when set (as lists), so a three-parameter
+        design's dict, hash and design.json are as before."""
+        d = asdict(self)
+        if self.outer_layers is None:
+            del d["outer_layers"]
+        else:
+            d["outer_layers"] = [list(layer) for layer in self.outer_layers]
+        return d
 
     @property
     def run_name(self) -> str:
         """Run directory name: the three parameters, then the first 6 characters of the
         hash (so designs that round to the same name stay apart), e.g.
         r13.70mm_mat0.330pctX0_res3.00um_1f58ca."""
+        five = "_vtx5" if self.outer_layers is not None else ""
         return (f"r{self.inner_radius_mm:.2f}mm_mat{self.material_x0_percent:.3f}pctX0_"
-                f"res{self.hit_resolution_um:.2f}um_{self.hash[:6]}")
+                f"res{self.hit_resolution_um:.2f}um{five}_{self.hash[:6]}")
 
     @property
     def hash(self) -> str:
-        """Stable identifier of the three parameters."""
-        text = json.dumps(
-            {k: round(float(v), 6) for k, v in self.to_dict().items()}, sort_keys=True
-        )
-        return hashlib.sha256(text.encode()).hexdigest()[:12]
+        """Stable identifier of the parameters (rounded to 1e-6)."""
+        d = {k: round(float(v), 6) for k, v in self.to_dict().items() if k != "outer_layers"}
+        if self.outer_layers is not None:
+            d["outer_layers"] = [[round(v, 6) for v in layer] for layer in self.outer_layers]
+        return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()[:12]
 
 
 # The stock IDEA card's innermost layer (r = 0.0137 m, w = 0.000309 m of
@@ -221,6 +264,21 @@ BASELINE = Design(
     material_x0_percent=100 * 0.000309 / SILICON_X0_M,  # 0.32977... % X0
     hit_resolution_um=3.0,
 )
+
+
+def parse_outer_layers(text: str | None):
+    """outer_layers from "r/x/s,r/x/s,r/x/s,r/x/s" (layers 2-5, design units), or None
+    for an empty string or None; the command-line and designs-file spelling."""
+    if not text:
+        return None
+    return tuple(tuple(float(v) for v in layer.split("/")) for layer in text.split(","))
+
+
+def format_outer_layers(design: Design) -> str:
+    """Inverse of parse_outer_layers ("" for a three-parameter design)."""
+    if design.outer_layers is None:
+        return ""
+    return ",".join("/".join(f"{v:.9g}" for v in layer) for layer in design.outer_layers)
 
 
 def card_values(design: Design) -> dict[str, str]:
@@ -233,17 +291,74 @@ def card_values(design: Design) -> dict[str, str]:
     return {name: CARD_FORMAT.format(value) for name, value in si.items()}
 
 
+def card_text(design: Design, text: str, source: str = "template") -> str:
+    """Card text of a design: the @@name@@ placeholders filled, and for a five-layer
+    design the vertex barrel rows rewritten (see the module docstring)."""
+    for name, value in card_values(design).items():
+        placeholder = f"@@{name}@@"
+        if placeholder not in text:
+            raise ValueError(f"{source} has no placeholder {placeholder}")
+        text = text.replace(placeholder, value)
+    if "@@" in text:
+        raise ValueError(f"{source} has placeholders that Design does not fill")
+    if design.outer_layers is not None:
+        text = _set_vertex_layers(design, text, source)
+    return text
+
+
 def render_card(design: Design, template: Path, output: Path) -> Path:
     """Fill the @@name@@ placeholders of a card template and write the card."""
-    text = template.read_text()
-    values = card_values(design)
-    for field in fields(design):
-        placeholder = f"@@{field.name}@@"
-        if placeholder not in text:
-            raise ValueError(f"{template} has no placeholder {placeholder}")
-        text = text.replace(placeholder, values[field.name])
-    if "@@" in text:
-        raise ValueError(f"{template} has placeholders that Design does not fill")
+    text = card_text(design, template.read_text(), str(template))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(text)
     return output
+
+
+# A vertex barrel row of the TrackCovariance geometry: type 1, label VTXLOW or VTXHIGH, then
+# zmin zmax r w X0 n_meas stereo_up stereo_down reso_up reso_down flag.
+_VERTEX_ROW = re.compile(r"^(\s*)1 (VTXLOW|VTXHIGH) (.*)$", re.M)
+
+
+def _set_vertex_layers(design: Design, text: str, source: str) -> str:
+    rows = list(_VERTEX_ROW.finditer(text))
+    if len(rows) != N_VERTEX_LAYERS:
+        raise ValueError(f"{source} has {len(rows)} vertex barrel rows, expected {N_VERTEX_LAYERS}")
+    if any(len(m.group(3).split()) != 11 for m in rows):
+        raise ValueError(f"{source}: unexpected vertex barrel row")
+    by_radius = sorted(rows, key=lambda m: float(m.group(3).split()[2]))  # layer k = k-th by radius
+    new = {}
+    for k, (m, (r_mm, pct, um)) in enumerate(zip(by_radius, design.layers())):
+        cols = m.group(3).split()
+        scale = r_mm / VERTEX_BASELINE["radius_mm"][k]
+        cols[0] = CARD_FORMAT.format(float(cols[0]) * scale)
+        cols[1] = CARD_FORMAT.format(float(cols[1]) * scale)
+        cols[2] = CARD_FORMAT.format(r_mm / 1e3)
+        cols[3] = CARD_FORMAT.format(pct / 100 * float(cols[4]))
+        cols[8] = cols[9] = CARD_FORMAT.format(um / 1e6)
+        new[m.start()] = f"{m.group(1)}1 {m.group(2)} " + " ".join(cols)
+    out, end = [], 0
+    for m in rows:  # rebuild in text order
+        out.append(text[end:m.start()] + new[m.start()])
+        end = m.end()
+    return "".join(out) + text[end:]
+
+
+def _outer_layer_problems(design: Design) -> list[str]:
+    """Why layers 2-5 of a five-layer design are not allowed (empty if they are): four
+    layers, radii ordered inside VERTEX_ENVELOPE_MM at least VERTEX_MIN_GAP_MM apart
+    (from layer 1 on), material and resolution inside VERTEX_LAYER_BOUNDS."""
+    if len(design.outer_layers) != N_VERTEX_LAYERS - 1 or any(len(l) != 3 for l in design.outer_layers):
+        return [f"outer_layers needs {N_VERTEX_LAYERS - 1} layers of (radius_mm, material_x0_percent, hit_resolution_um)"]
+    problems = []
+    layers = design.layers()
+    radii = [l[0] for l in layers]
+    for k in range(1, N_VERTEX_LAYERS):
+        if radii[k] - radii[k - 1] < VERTEX_MIN_GAP_MM - 1e-9:
+            problems.append(f"layer {k + 1} radius {radii[k]} mm is less than {VERTEX_MIN_GAP_MM} mm outside layer {k}")
+        for (name, bounds), value in zip(VERTEX_LAYER_BOUNDS.items(), layers[k][1:]):
+            low, high = bounds[k]
+            if not low - 1e-9 <= value <= high + 1e-9:
+                problems.append(f"layer {k + 1} {name}={value} is outside [{low}, {high}]")
+    if radii[-1] > VERTEX_ENVELOPE_MM[1] + 1e-9:
+        problems.append(f"layer {N_VERTEX_LAYERS} radius {radii[-1]} mm is outside the vertex envelope {VERTEX_ENVELOPE_MM}")
+    return problems
