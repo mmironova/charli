@@ -71,7 +71,8 @@ def plot_fronts(res, plt):
             axes[1].plot([r["effort"] for r in rows], pct([r["metrics"]["J"] for r in rows], j0), "o-",
                          color=c, lw=2, ms=5, label=label)
     j0 = baseline_j(res, "charm")
-    for c, w, label in ((SERIES[2], "outer", "L4-5 thin film"), (SERIES[3], "all", "all thin film")):
+    # all-thin-film layouts (+100 %) are in thinfilm.pdf; here they would squash the fronts
+    for c, w, label in ((SERIES[2], "outer", "L4-5 thin film"),):
         rows, _ = series(res, f"thinfilm_{w}_", "charm")
         if rows and j0 is not None:
             axes[0].plot([r["weighted_area_m2"] for r in rows], pct([r["metrics"]["J"] for r in rows], j0), "s--",
