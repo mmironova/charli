@@ -11,16 +11,19 @@ decay products by default, all tracks as a cross-check). Tasks:
 
 - sensitivity_<tracks>: per-layer elasticities of J, sigma_d0 and sigma_z0 at the baseline;
 - area_<lam>_<tracks>: radii free (technology at the baseline), cost lam * ln(area / area0);
-- effort_<lam>_<tracks>: material and resolution free (radii at the baseline), cost
-  lam * sum ln(baseline / value);
-- full_<lam_area>_<lam_effort>_charm: everything free, both costs;
+- effortup_<lam>_<tracks>: material and resolution free (radii at the baseline), each only
+  better than the baseline, cost lam * sum ln(baseline / value) (upgrades only);
+- fullup_<lam_area>_<lam_effort>_charm: everything free (material and resolution only
+  better than the baseline), both costs;
 - thinfilm_scan_charm: thin-film sensors (difftracker.vertex.THIN_FILM, projected values) in
   some layers at the baseline radii, J against their material and resolution;
 - thinfilm_<layers>_<lam>_charm: those layers thin film (1 % X0, 10 um, area cost 0.01 of
   silicon), radii free with the area cost (compare area_<lam>_charm).
 
 Each task writes $DETOPT_RUNS/_difftracker/optimise/<task>.json and is skipped if that file
-exists. Workers are separate processes pinned to one core each, single-threaded. A task
+exists. (The first run, 2026-12-03, let material and resolution also get worse than the
+baseline, which earned effort credit for other layers; those effort_/full_ results are kept in
+optimise/symmetric_effort/ for the record.) Workers are separate processes pinned to one core each, single-threaded. A task
 takes 2-15 min of one core; the whole set needs a CPU node (slurm/difftracker_optimise.sh).
 """
 import argparse
@@ -52,9 +55,9 @@ def tasks():
     for t in ("charm", "all"):
         out += [{"name": f"area_{lam:g}_{t}", "kind": "optimise", "free": ["radius"], "lam_area": lam,
                  "lam_effort": 0.0, "tracks": t} for lam in LAM_AREA]
-        out += [{"name": f"effort_{lam:g}_{t}", "kind": "optimise", "free": ["material", "resolution"],
+        out += [{"name": f"effortup_{lam:g}_{t}", "kind": "optimise", "free": ["material", "resolution"],
                  "lam_area": 0.0, "lam_effort": lam, "tracks": t} for lam in LAM_EFFORT]
-    out += [{"name": f"full_{la:g}_{le:g}_charm", "kind": "optimise", "free": ["radius", "material", "resolution"],
+    out += [{"name": f"fullup_{la:g}_{le:g}_charm", "kind": "optimise", "free": ["radius", "material", "resolution"],
              "lam_area": la, "lam_effort": le, "tracks": "charm"} for la in FULL_LAM_AREA for le in FULL_LAM_EFFORT]
     out.append({"name": "thinfilm_scan_charm", "kind": "thinfilm_scan", "tracks": "charm"})
     out += [{"name": f"thinfilm_{w}_{lam:g}_charm", "kind": "optimise", "free": ["radius"], "lam_area": lam,

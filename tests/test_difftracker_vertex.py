@@ -93,3 +93,14 @@ def test_five_layer_card_is_the_optimiser_detector(layout):
     opt = vertex.detector(layout, jnp.asarray(r) / 1e3, jnp.asarray(x) / 100, jnp.asarray(s) / 1e6)
     for name in ("pos", "lo", "hi", "x_over_x0", "m_sigma"):
         assert np.allclose(np.asarray(getattr(card, name)), np.asarray(getattr(opt, name)), rtol=1e-8, atol=0), name
+
+
+def test_improve_only_caps_bounds_at_the_baseline(layout):
+    prob = vertex.default_problem(free=("material", "resolution"), lam_effort=0.05)
+    r, x, s = vertex.baseline_values()
+    assert np.all(prob.material_bounds[:, 1] <= x + 1e-12) and np.all(prob.resolution_bounds[:, 1] <= s + 1e-12)
+    met = vertex.make_metrics(layout, tracks())
+    res = vertex.optimise(met, prob, layout=layout, n_random=0, maxiter=15)
+    assert res["effort"] >= -1e-9  # upgrades only: no credit from degrading a layer
+    sym = vertex.default_problem(free=("material", "resolution"), improve_only=False)
+    assert np.all(sym.material_bounds[3:, 1] > x[3:])

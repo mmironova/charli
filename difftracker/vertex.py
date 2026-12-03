@@ -126,12 +126,23 @@ def technology_effort(x, s, prob: Problem):
     return e
 
 
-def default_problem(free=("radius", "material", "resolution"), **kw) -> Problem:
+def default_problem(free=("radius", "material", "resolution"), improve_only: bool = True, **kw) -> Problem:
+    """The sourced bounds; with improve_only (default) material and resolution can only
+    improve on the fixed (baseline) values: their upper bounds are capped there, so the
+    technology effort counts upgrades only (degrading a layer earns no credit for another;
+    layers differ in technology and area, so there is no exchange rate between them)."""
     args = dict(free=tuple(free), envelope_mm=VERTEX_ENVELOPE_MM, min_gap_mm=VERTEX_MIN_GAP_MM,
                 material_bounds=np.array(VERTEX_LAYER_BOUNDS["material_x0_percent"]),
                 resolution_bounds=np.array(VERTEX_LAYER_BOUNDS["hit_resolution_um"]),
                 fixed=baseline_values())
     args.update(kw)
+    if improve_only:
+        for i, key in ((1, "material_bounds"), (2, "resolution_bounds")):
+            b = np.array(args[key], dtype=float)
+            b[:, 1] = np.minimum(b[:, 1], np.asarray(args["fixed"][i], dtype=float))
+            if np.any(b[:, 0] > b[:, 1]):
+                raise ValueError(f"{key}: a fixed value is below its lower bound")
+            args[key] = b
     return Problem(**args)
 
 

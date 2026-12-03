@@ -66,7 +66,7 @@ def plot_fronts(res, plt):
             area0 = area0 or rows[0]["area_m2"] / 1.0
             axes[0].plot([r["area_m2"] for r in rows], pct([r["metrics"]["J"] for r in rows], j0), "o-",
                          color=c, lw=2, ms=5, label=label)
-        rows, _ = series(res, "effort_", tracks)
+        rows, _ = series(res, "effortup_", tracks)
         if rows:
             axes[1].plot([r["effort"] for r in rows], pct([r["metrics"]["J"] for r in rows], j0), "o-",
                          color=c, lw=2, ms=5, label=label)
@@ -84,7 +84,7 @@ def plot_fronts(res, plt):
         axes[1].plot([0], [0], "*", color="k", ms=10, label="baseline")
     axes[0].set_xlabel("vertex barrel sensor area [m$^2$]"); axes[0].set_xscale("log")
     axes[1].set_xlabel(r"technology effort $\sum \ln(\mathrm{baseline}/\mathrm{value})$")
-    for ax, title in zip(axes, ("radii free (silicon-area cost)", "material and resolution free (effort cost)")):
+    for ax, title in zip(axes, ("radii free (silicon-area cost)", "material and resolution free, upgrades only (effort cost)")):
         ax.set_ylabel(r"$\Delta$ geometric-mean $\sigma_{d_0,z_0}$ [%]"); ax.set_title(title, fontsize=9)
         ax.axhline(0, color="0.6", lw=0.8); style(ax); ax.legend(fontsize=7, frameon=False)
     fig.tight_layout()
@@ -100,7 +100,7 @@ def plot_allocations(res, plt):
             axes[0].plot(lam, [r["radius_mm"][k] for r in rows], "o-", color=LAYERS[k], lw=2, ms=4, label=LAYER_NAMES[k])
         axes[0].set_yscale("log"); axes[0].set_ylabel("radius [mm]")
         axes[0].set_xlabel(r"$\lambda_\mathrm{area}$ (0 shown at $10^{-3}$)")
-    rows, _ = series(res, "effort_", "charm")
+    rows, _ = series(res, "effortup_", "charm")
     if rows:
         lam = [r["lam_effort"] for r in rows]
         for k in range(5):
@@ -157,7 +157,7 @@ def elasticity_table(res):
 
 
 def full_grid(res):
-    rows = [v for k, v in res.items() if k.startswith("full_")]
+    rows = [v for k, v in res.items() if k.startswith("fullup_")]
     j0 = baseline_j(res, "charm")
     if not rows or j0 is None:
         return None, []
@@ -204,7 +204,7 @@ def main():
         summary["full"] = summ
     for tracks in ("charm", "all"):
         j0 = baseline_j(res, tracks)
-        for prefix in ("area_", "effort_", "thinfilm_outer_", "thinfilm_all_"):
+        for prefix in ("area_", "effortup_", "thinfilm_outer_", "thinfilm_all_"):
             rows, key = series(res, prefix, tracks)
             if rows and j0 is not None:
                 summary[f"{prefix}{tracks}"] = [{key: r[key], "delta_pct": float(pct(r["metrics"]["J"], j0)),
