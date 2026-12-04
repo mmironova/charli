@@ -82,15 +82,20 @@ def evaluate(
     design: Design,
     n_events: int = 100,
     seed: int = 1,
-    template: Path = DEFAULT_TEMPLATE,
+    template: Path | None = None,
     root: Path | None = None,
     beyond_baseline: bool = False,
 ) -> dict:
     """Run the full chain for one design, or return the cached result.
 
     A design outside design.BOUNDS is refused unless beyond_baseline is True.
+    template=None uses the collider's template (FCC-ee: DEFAULT_TEMPLATE, the IDEA card;
+    muon collider: cards/maia_template.tcl). The analysis follows the collider: FCC-ee ZH
+    (H -> cc), or the 10 TeV muon collider WW-fusion H -> bb, cc (analysis.CONFIGS).
     """
     design.check_allowed(beyond_baseline)
+    if template is None:
+        template = DEFAULT_TEMPLATE if design.collider == "fcc-ee" else design.config.template
     run_dir = (root or runs_root()) / run_name(design, seed, n_events)
     result_file = run_dir / "result.json"
 
@@ -104,7 +109,10 @@ def evaluate(
 
     card = render_card(design, template, run_dir / "card.tcl")
     clock = _Clock()
-    sim_files = clock("simulate", simulate.simulate, card, run_dir, n_events, seed)
+    sim_args = (card, run_dir, n_events, seed)
+    if design.collider != "fcc-ee":
+        sim_args += (None, None, None, design.collider)  # sample_names, workers, gen_dir, collider
+    sim_files = clock("simulate", simulate.simulate, *sim_args)
     ntuples = clock("ntuples", analysis.make_ntuples, sim_files, run_dir)
     clock("tagger", tagger.train_and_apply, ntuples, run_dir, seed)
     histograms = clock("histograms", analysis.make_histograms, run_dir)
@@ -133,6 +141,7 @@ def main() -> None:
     parser.add_argument("--material-x0-percent", type=float, required=True)
     parser.add_argument("--hit-resolution-um", type=float, required=True)
     parser.add_argument("--n-events", type=int, default=100)
+    parser.add_argument("--collider", default="fcc-ee", choices=("fcc-ee", "muon-collider"))
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
         "--beyond-baseline",
@@ -145,6 +154,7 @@ def main() -> None:
         inner_radius_mm=args.inner_radius_mm,
         material_x0_percent=args.material_x0_percent,
         hit_resolution_um=args.hit_resolution_um,
+        collider=args.collider,
     )
     result = evaluate(
         design, args.n_events, args.seed, beyond_baseline=args.beyond_baseline

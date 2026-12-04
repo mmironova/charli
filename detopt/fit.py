@@ -110,11 +110,14 @@ def expected_uncertainty(histograms: Path, n_bootstrap: int = N_BOOTSTRAP,
 
     rng = np.random.default_rng(seed)
     replicas = {name: [] for name in masks}
+    replicas_bb = {name: [] for name in masks}
     for _ in range(n_bootstrap):
         w = weights * rng.poisson(1.0, size=len(weights))
         t = build_templates(bins, w, process, n_proc, n_bins)
         for name, m in masks.items():
-            replicas[name].append(_fit_all(t, meta, m)["H_cc"])
+            r = _fit_all(t, meta, m)
+            replicas[name].append(r["H_cc"])
+            replicas_bb[name].append(r.get("H_bb", float("nan")))
 
     def mcstat(values):
         v = np.asarray(values, dtype=float)
@@ -124,6 +127,8 @@ def expected_uncertainty(histograms: Path, n_bootstrap: int = N_BOOTSTRAP,
     result = {
         "sigma_mu_hcc": nominal["combined"]["H_cc"],
         "sigma_mu_hcc_mcstat": mcstat(replicas["combined"]),
+        **({"sigma_mu_hbb": nominal["combined"]["H_bb"], "sigma_mu_hbb_mcstat": mcstat(replicas_bb["combined"])}
+           if "H_bb" in nominal["combined"] else {}),
         "sigma_mu": {p: nominal["combined"][p] for p in meta["pois"]},
         "info_share_without_background_mc": info_without_background_mc(nominal_t, meta, None),
         "per_channel": {

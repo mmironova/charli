@@ -6,6 +6,7 @@ Code in the main thread may call the functions directly.
 
     python -m detopt._rootutil entries FILE TREE
     python -m detopt._rootutil filter SRC DST BOSON
+    python -m detopt._rootutil filter_higgs SRC DST THETA_MIN_DEG THETA_MAX_DEG
     python -m detopt._rootutil split SRC DST_PREFIX CHUNK
     python -m detopt._rootutil slice SRC DST FIRST N
 """
@@ -128,6 +129,53 @@ def filter_missing_chunk(src: str | Path, dst: str | Path, cos_acc: float, mrec_
     return n_kept
 
 
+# C++ decision for the Higgs acceptance filter (samples.Sample.filter_higgs): the decay
+# products of the last copy of the Higgs boson (PDG 25) all have a polar angle in
+# [theta_min, theta_max] degrees. Events without a Higgs boson fail.
+HIGGS_CPP = r"""
+bool detopt_higgs_in_acceptance(const ROOT::VecOps::RVec<int>& pid, const ROOT::VecOps::RVec<int>& d1,
+                                const ROOT::VecOps::RVec<int>& d2, const ROOT::VecOps::RVec<float>& px,
+                                const ROOT::VecOps::RVec<float>& py, const ROOT::VecOps::RVec<float>& pz,
+                                double theta_min_deg, double theta_max_deg) {
+  const int n = pid.size();
+  for (int i = 0; i < n; ++i) {
+    if (pid[i] != 25 || d1[i] < 0 || d1[i] >= n || pid[d1[i]] == 25) continue;
+    const int last = (d2[i] >= d1[i] && d2[i] < n) ? d2[i] : d1[i];
+    for (int j = d1[i]; j <= last; ++j) {
+      const double th = std::atan2(std::hypot(px[j], py[j]), pz[j]) * 180. / M_PI;
+      if (th < theta_min_deg || th > theta_max_deg) return false;
+    }
+    return true;
+  }
+  return false;
+}
+"""
+
+
+def filter_higgs_chunk(src: str | Path, dst: str | Path, theta_min_deg: float, theta_max_deg: float) -> int:
+    """Copy the events of a Delphes generator tree whose Higgs decay products are all in the
+    polar-angle range (HIGGS_CPP)."""
+    import ROOT  # noqa: PLC0415
+
+    ROOT.gInterpreter.Declare(HIGGS_CPP)
+    passing = ROOT.RDataFrame("Delphes", str(src)).Filter(
+        f"detopt_higgs_in_acceptance(Particle.PID, Particle.D1, Particle.D2, Particle.Px, Particle.Py, "
+        f"Particle.Pz, {theta_min_deg}, {theta_max_deg})"
+    ).Take["ULong64_t"]("rdfentry_").GetValue()
+    fin = ROOT.TFile.Open(str(src))
+    tree = fin.Get("Delphes")
+    keep = ROOT.TEntryList("keep", "keep", tree)
+    for i in passing:
+        keep.Enter(int(i))
+    n_kept = int(keep.GetN())
+    tree.SetEntryList(keep)
+    fout = ROOT.TFile(str(dst), "RECREATE")
+    tree.CopyTree("").Write()
+    fout.Close()
+    fin.Close()
+    return n_kept
+
+
 def split(src: str | Path, dst_prefix: str | Path, chunk: int) -> list[int]:
     """Split the Delphes tree of src into files <dst_prefix>_NNN.root of `chunk` entries."""
     import ROOT  # noqa: PLC0415
@@ -181,6 +229,8 @@ if __name__ == "__main__":
         value = filter_chunk(rest[0], rest[1], int(rest[2]))
     elif cmd == "filter_missing":
         value = filter_missing_chunk(rest[0], rest[1], float(rest[2]), float(rest[3]), float(rest[4]))
+    elif cmd == "filter_higgs":
+        value = filter_higgs_chunk(rest[0], rest[1], float(rest[2]), float(rest[3]))
     elif cmd == "slice":
         value = slice_tree(rest[0], rest[1], int(rest[2]), int(rest[3]))
     elif cmd == "split":

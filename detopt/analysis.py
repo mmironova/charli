@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -63,6 +64,56 @@ SCORE_CLASSES = ("G", "U", "S", "C", "B", "TAU", "D")  # stock model outputs
 FLAVOURS = ("B", "C", "S", "G")  # stock-tagger categories
 
 
+# ----------------------------------------------------------------- muon collider (10 TeV)
+# WW fusion mu+ mu- -> H nu nubar (plus ZZ fusion as extra signal), H -> bb, cc (and gg),
+# MAIA fast simulation without beam-induced background. Selection after Forslund & Meade,
+# arXiv:2203.09425 Sec. 3.1 (Valencia exclusive two jets, R = 0.5, beta = gamma = 1;
+# jet pT > 40 GeV; 100 < m_jj < 150 GeV, their H -> bb window, which contains their cc
+# window 105-145 GeV) and arXiv:2609.08392 Sec. 4.2 (all objects in 10 < theta < 170 deg,
+# the MAIA/MUSIC nozzles); veto of isolated leptons with p > 20 GeV against qq mu nu and
+# qq mu mu. Categories from the summed tagger scores, as for FCC-ee; fit in m_jj per category.
+MUCOLL_JET = {"R": 0.5, "beta": 1.0, "gamma": 1.0}
+MUCOLL_CUTS = {"jet_pt_min": 40.0, "theta_min_deg": 10.0, "theta_max_deg": 170.0, "mjj": (100.0, 150.0),
+               "lepton_p_veto": 20.0}
+
+# Per-collider analysis configuration; configure() makes one active (module globals).
+CONFIGS = {
+    "fcc-ee": {
+        "SQRT_S": SQRT_S, "LUMI_FB": LUMI_FB, "CHANNELS": CHANNELS, "BINNING": BINNING,
+        "POIS": ("H_bb", "H_cc", "H_gg", "H_WW", "H_ZZ", "H_tautau"),
+        "BACKGROUNDS": ("ZZ", "WW", "Zqq", "nunuZ", "Zll", "qqH"), "FIXED": ("H_other",),
+        "NOTE": "doi:10.17181/9pr7y-3v657",
+    },
+    "muon-collider": {
+        "SQRT_S": 10000.0, "LUMI_FB": 10000.0,  # 10 ab^-1, one experiment (arXiv:2609.08392 Sec. 4.2)
+        "CHANNELS": ("vbf",), "BINNING": {"vbf": {"m_jj": (100.0, 150.0, 10)}},
+        "POIS": ("H_bb", "H_cc", "H_gg"), "BACKGROUNDS": ("qqnunu", "qqmunu", "qqmumu"), "FIXED": ("H_other",),
+        "NOTE": "arXiv:2203.09425 (selection), arXiv:2609.08392 (samples, acceptance)",
+    },
+}
+ACTIVE = "fcc-ee"
+ALL_CHANNELS = tuple(ch for c in CONFIGS.values() for ch in c["CHANNELS"])
+
+
+def configure(collider: str) -> None:
+    """Make a collider's analysis configuration active (FCC-ee is the default)."""
+    global ACTIVE, SQRT_S, LUMI_FB, CHANNELS, BINNING, POIS, BACKGROUNDS, FIXED, PROCESSES, NOTE
+    c = CONFIGS[collider]
+    ACTIVE = collider
+    SQRT_S, LUMI_FB, CHANNELS, BINNING = c["SQRT_S"], c["LUMI_FB"], c["CHANNELS"], c["BINNING"]
+    POIS, BACKGROUNDS, FIXED, NOTE = c["POIS"], c["BACKGROUNDS"], c["FIXED"], c["NOTE"]
+    PROCESSES = POIS + BACKGROUNDS + FIXED
+
+
+def collider_of(run_dir: Path) -> str:
+    """The collider of a run, from the samples it simulated."""
+    names = json.loads((Path(run_dir) / "sim" / "manifest.json").read_text())["samples"]
+    found = {samples_module.BY_NAME[n].collider for n in names}
+    if len(found) != 1:
+        raise ValueError(f"{run_dir}: samples from several colliders {sorted(found)}")
+    return found.pop()
+
+
 def category_config() -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(score classes, category flavours) of the active tagger."""
     from . import tagger  # noqa: PLC0415
@@ -76,14 +127,27 @@ POIS = ("H_bb", "H_cc", "H_gg", "H_WW", "H_ZZ", "H_tautau")
 BACKGROUNDS = ("ZZ", "WW", "Zqq", "nunuZ", "Zll", "qqH")
 FIXED = ("H_other",)  # H -> ss, gamma gamma, Z gamma, mumu, ...: fixed to the SM
 PROCESSES = POIS + BACKGROUNDS + FIXED
+NOTE = "doi:10.17181/9pr7y-3v657"
 
 # Truth Higgs decay codes (from detopt_higgs_decay) -> process of inclusive ZH samples.
 _INCLUSIVE_DECAY = {24: "H_WW", 23: "H_ZZ", 15: "H_tautau"}
 _DEDICATED_DECAYS = (5, 4, 21)  # covered by the dedicated H -> bb, cc, gg samples
 
 
+_MUCOLL_PROCESS = {
+    "mucoll_nunuH_Hbb": "H_bb", "mucoll_nunuH_Hcc": "H_cc", "mucoll_nunuH_Hgg": "H_gg",
+    "mucoll_nunuH_Hother": "H_other", "mucoll_nunuqq": "qqnunu", "mucoll_munuqq_lost": "qqmunu",
+    "mucoll_munuqq_vis": "qqmunu",
+    "mucoll_mumuqq": "qqmumu",
+}
+
+
 def process_name(sample: str, higgs_decay: int) -> str | None:
     """Fit process of an event; None if it must be dropped (double counting)."""
+    if sample == "mucoll_mumuH":  # ZZ fusion, inclusive decays: signal by the true decay
+        return {5: "H_bb", 4: "H_cc", 21: "H_gg"}.get(higgs_decay, "H_other")
+    if sample in _MUCOLL_PROCESS:
+        return _MUCOLL_PROCESS[sample]
     if sample in ("wzp6_ee_eeH_ecm240", "wzp6_ee_mumuH_ecm240", "wzp6_ee_nunuH_ecm240"):
         if higgs_decay in _DEDICATED_DECAYS:
             return None
@@ -248,6 +312,8 @@ def make_ntuple(sim_file: Path, out_file: Path, channel: str) -> dict:
     df = ROOT.RDataFrame("events", str(sim_file))
     df = df.Define("event_in_file", "(int)rdfentry_")
     df = df.Define("higgs_decay", "detopt_higgs_decay(Particle, _Particle_daughters.index)")
+    if channel == "vbf":
+        return _vbf_ntuple(ROOT, df, out_file, ExclusiveJetClusteringHelper)
     acc = samples_module.MISSING_FILTER["COS_ACCEPTANCE"]
     df = df.Define("tvis", f"detopt_truth_visible_mc(Particle, {SQRT_S}, {acc})") \
            .Define("truth_mrec_vis", "tvis.mrec").Define("truth_cos_vis", "tvis.cos_theta")
@@ -302,6 +368,45 @@ def make_ntuple(sim_file: Path, out_file: Path, channel: str) -> dict:
     out_file.parent.mkdir(parents=True, exist_ok=True)
     df.Snapshot("events", str(out_file), columns)
     return {name: int(c.GetValue()) for name, c in counts}
+
+
+def _vbf_ntuple(ROOT, df, out_file: Path, helper_class) -> dict:
+    """Muon collider channel (MUCOLL_CUTS): no isolated lepton, two exclusive Valencia jets
+    in the acceptance with pT > 40 GeV, 100 < m_jj < 150 GeV."""
+    from . import tagger  # noqa: PLC0415
+
+    configure("muon-collider")
+    c = MUCOLL_CUTS
+    steps = [("all", df)]
+    df = df.Define("n_veto_leptons",
+                   f"detopt_n_leptons(Electron_objIdx.index, Muon_objIdx.index, ReconstructedParticles, "
+                   f"{c['lepton_p_veto']}, 1e9)")
+    df = df.Filter("n_veto_leptons == 0"); steps.append((f"no lepton with p > {c['lepton_p_veto']:g} GeV", df))
+    jc = helper_class("ReconstructedParticles", 2, "")
+    # Valencia instead of Durham: exclusive mode 2 (exactly njets), sorted, E-scheme.
+    jc.definition["_jet"] = (f"JetClustering::clustering_valencia({MUCOLL_JET['R']}, 2, 2, 1, 0, "
+                             f"{MUCOLL_JET['beta']}, {MUCOLL_JET['gamma']})(pjetc)")
+    df = jc.define(df)
+    df = df.Define("jet_pt", "jet_p * ROOT::VecOps::sin(jet_theta)")
+    df = df.Define("jj", f"detopt_dijet(jet_e, jet_p, jet_theta, jet_phi, jet_nconst, {SQRT_S})")
+    lo, hi = math.radians(c["theta_min_deg"]), math.radians(c["theta_max_deg"])
+    df = df.Filter(f"event_njet == 2 && ROOT::VecOps::Min(jet_theta) > {lo} && ROOT::VecOps::Max(jet_theta) < {hi}")
+    steps.append((f"two jets in {c['theta_min_deg']:g}-{c['theta_max_deg']:g} deg", df))
+    df = df.Filter(f"ROOT::VecOps::Min(jet_pt) > {c['jet_pt_min']}")
+    steps.append((f"jet pT > {c['jet_pt_min']:g} GeV", df))
+    m0, m1 = c["mjj"]
+    df = df.Filter(f"jj.mjj > {m0} && jj.mjj < {m1}"); steps.append((f"{m0:g} < m_jj < {m1:g} GeV", df))
+    counts = [(name, d.Count()) for name, d in steps]
+    df, _ = tagger.define_inputs(df, jc.jets, jc.constituents)
+    df = df.Define("jet_pt1", "jet_pt[jj.lead]").Define("jet_pt2", "jet_pt[1 - jj.lead]")
+    for name in ("e1", "e2", "n1", "n2", "mjj", "cos_theta", "cos_dphi"):
+        df = df.Define(f"jj_{name}", f"jj.{name}")
+    columns = (["event_in_file", "higgs_decay", "jet_pt1", "jet_pt2"]
+               + [f"jj_{n}" for n in ("e1", "e2", "n1", "n2", "mjj", "cos_theta", "cos_dphi")]
+               + ["j1_trk", "j2_trk", "j1_jet", "j2_jet"])
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    df.Snapshot("events", str(out_file), columns)
+    return {name: int(cnt.GetValue()) for name, cnt in counts}
 
 
 def _ntuple_worker(sim_file: Path, out_file: Path, channel: str, log: Path) -> dict:
@@ -415,6 +520,7 @@ def make_ntuples(sim_files: list[Path], run_dir: Path, workers: int | None = Non
     from . import simulate, tagger  # noqa: PLC0415
 
     run_dir = Path(run_dir).resolve()
+    configure(collider_of(run_dir))
     if tagger.stock_scores_wanted():
         tagger.ensure_stock_model()
     jobs = []
@@ -463,6 +569,7 @@ def make_histograms(run_dir: Path) -> Path:
     from . import tagger  # noqa: PLC0415
 
     run_dir = Path(run_dir).resolve()
+    configure(collider_of(run_dir))
     manifest = json.loads((run_dir / "sim" / "manifest.json").read_text())
     cutflows = json.loads((run_dir / "ntuples" / "cutflows.json").read_text())
     classes, flavours = category_config()
@@ -517,6 +624,7 @@ def make_histograms(run_dir: Path) -> Path:
         scores = {c: sc[f"j1_{c}"] + sc[f"j2_{c}"] for c in classes}
         cat = categorise(scores, classes, flavours, edges)
         obs = ({"m_recoil": d["m_recoil"]} if channel == "ll"
+               else {"m_jj": d["jj_mjj"]} if channel == "vbf"
                else {"m_rec": d["jj_mrec"], "m_jj": d["jj_mjj"]})
         b = fit_bin(channel, cat, obs)
         b = np.where(np.isfinite(scores[classes[0]]), b, -1)  # unscored (training) events
@@ -524,7 +632,8 @@ def make_histograms(run_dir: Path) -> Path:
         if tagger.mode() != "stock":
             gen = offsets[tagger.ntuple_key(p)] + d["event_in_file"].astype(np.int64)
             procs = np.where(tagger.training_mask(sample, gen), "", procs)  # never use training events
-        passes = samples_module.passes_missing_filter(d["truth_mrec_vis"], d["truth_cos_vis"])
+        passes = (samples_module.passes_missing_filter(d["truth_mrec_vis"], d["truth_cos_vis"])
+                  if "truth_mrec_vis" in d else np.ones(len(b), dtype=bool))
         if sample in replaced:  # this region comes from the filtered sample
             procs = np.where(passes, "", procs)
         fc = filter_check[channel].setdefault(sample, {"selected_mc": 0, "failing_mc": 0})
@@ -545,7 +654,8 @@ def make_histograms(run_dir: Path) -> Path:
                 yields[channel][key][q] += float((procs[in_cat] == q).sum() * weight)
 
     meta = {
-        "note": "doi:10.17181/9pr7y-3v657",
+        "note": NOTE,
+        "collider": ACTIVE,
         "lumi_fb": LUMI_FB,
         "channels": list(CHANNELS),
         "binning": {ch: {k: list(v) for k, v in BINNING[ch].items()} for ch in CHANNELS},
@@ -578,7 +688,7 @@ def main() -> None:
     parser.add_argument("command", choices=["ntuple"])
     parser.add_argument("sim_file", type=Path)
     parser.add_argument("out_file", type=Path)
-    parser.add_argument("channel", choices=CHANNELS)
+    parser.add_argument("channel", choices=ALL_CHANNELS)
     args = parser.parse_args()
     cutflow = make_ntuple(args.sim_file, args.out_file, args.channel)
     print("CUTFLOW " + json.dumps(cutflow), flush=True)

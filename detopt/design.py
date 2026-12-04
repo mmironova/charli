@@ -1,8 +1,16 @@
 """A detector design point and its rendering into a Delphes card.
 
-The three parameters describe the innermost barrel layer of the IDEA vertex
-detector (the first ``VTXLOW`` line of the ``TrackCovariance`` geometry in
-``cards/idea_template.tcl``). All other layers stay as in the stock card.
+The three parameters describe the innermost barrel layer of a vertex detector. Which
+detector, card template, baseline and bounds they belong to is set by the collider
+configuration (``Design.collider``, see detopt/colliders/):
+
+- ``fcc-ee`` (default): IDEA, the first ``VTXLOW`` line of the ``TrackCovariance``
+  geometry in ``cards/idea_template.tcl``; bounds and sources in colliders/fcc_ee.py.
+- ``muon-collider``: MAIA, the innermost (double) vertex barrel layer of
+  ``cards/maia_template.tcl``; bounds and sources in colliders/muon_collider.py.
+
+The module-level BOUNDS, EXTENDED_BOUNDS, BASELINE and SILICON_X0_M are the FCC-ee ones,
+as before the collider configurations existed.
 
 Units and conversions (done here, not in the card)
 --------------------------------------------------
@@ -18,95 +26,37 @@ Design field                Card column                      Conversion
 
 Material: the card describes a layer by a thickness ``w`` and a radiation
 length ``X0``. TrackCovariance uses them only as the ratio ``w / X0`` (multiple
-scattering), so the template keeps ``X0 = SILICON_X0_M = 0.0937 m`` fixed and
-the design sets ``w``. A percentage of X0 is therefore a silicon-equivalent
-thickness: 0.1 % X0 = 93.7 um of silicon.
+scattering), so the template keeps ``X0`` fixed at the collider's ``silicon_x0_m``
+(0.0937 m for both) and the design sets ``w``. A percentage of X0 is therefore a
+silicon-equivalent thickness: 0.1 % X0 = 93.7 um of silicon.
 
-Resolution: the same value is written to both measurement sides of the layer
-(the stock card uses 3 um for both).
+Resolution: the same value is written to both measurement sides of the layer.
 
 Numbers are written with ``CARD_FORMAT`` (9 significant digits, ``%g`` style).
-This reproduces the stock card's own spelling ("0.0137", "0.000309", "3e-06"),
-so rendering ``BASELINE`` gives back the stock card byte for byte.
+This reproduces the stock IDEA card's own spelling ("0.0137", "0.000309", "3e-06"),
+so rendering the FCC-ee ``BASELINE`` gives back the stock card byte for byte.
+
+Identity: an FCC-ee design's hash and run name are those of its three parameters only
+(unchanged, so existing runs stay valid); other colliders add their name to the hash
+and a prefix to the run name, so equal numbers on two colliders never share a run.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass, field
 from pathlib import Path
 
-# Radiation length of silicon as used for every silicon layer of the stock
-# IDEA card (and kept fixed in cards/idea_template.tcl), in metres.
-SILICON_X0_M = 0.0937
+from . import colliders
+from .colliders import PARAMS, Collider
 
 CARD_FORMAT = "{:.9g}"
 
-# Allowed range for each parameter: engineering and technology limits of the
-# IDEA inner vertex layer. Sources (all read directly; page = PDF page; local
-# copies in /global/cfs/cdirs/atlas/mironova/detector_opt/refs/):
-#
-#   [IDEA]    IDEA detector concept paper, arXiv:2502.21223
-#   [VXD]     FCC-ee vertexing requirements/challenges, arXiv:2502.04071
-#   [MD3]     ARCADIA MD3 test beam, arXiv:2602.15450
-#   [CE65]    CE-65v2 test beam, arXiv:2502.04070
-#   [FASTPIX] FASTPIX test beam, arXiv:2306.05938
-#   [k4geo]   k4geo 00-24 in Key4hep 2026-04-08, FCCee/IDEA/compact/IDEA_o1_v0{1,3}
-#   [fcccfg]  HEP-FCC/FCC-config, branch winter2023, FCCee/Delphes/card_IDEA*.tcl
-#             (the official winter2023 IDEA detector variations)
-#
-# inner_radius_mm: 13.7 to 17.5 mm
-#   - Lower: beam pipe outer radius 11.7 mm [VXD p.2] plus the 2 mm radial
-#     clearance needed to insert the layer: "To allow 2 mm radial clearance for
-#     its insertion, the first layer is located at a radius of 13.7 mm"
-#     [IDEA p.8]. (k4geo's comment attributes the move from 12 mm to "cooling
-#     issues"; the IDEA paper gives the clearance reason.) Smaller radii, e.g.
-#     CLD's 12.5 mm [VXD p.4] or the winter2023 card's 12.0 mm [fcccfg], would
-#     need less clearance or a smaller beam pipe and are beyond baseline.
-#   - Upper: 17.5 mm, the inner layer of the earlier IDEA design built around a
-#     15 mm beam pipe [k4geo, IDEA_o1_v01]. FCC's largest radius variation is
-#     17 mm [fcccfg, shiftVXDr_plus500um]. Layer 2 sits at 23.7 mm.
-#
-# material_x0_percent: 0.075 to 0.66 % X0
-#   - Baseline: 0.25 % X0 per layer at normal incidence, about 20 % more on
-#     average from stave overlaps [IDEA p.9]; requirement <= 0.3 % X0/layer
-#     [VXD p.3]. The stock card has 0.309 mm Si = 0.330 % X0.
-#   - Lower: ultra-light (curved, ITS3-like) option, "about 0.075% of X0 at
-#     normal incidence" per layer [IDEA p.11]; also FCC's lightest variation,
-#     0.075 % X0 [fcccfg, lighterVXD_75pc].
-#   - Upper: FCC's heaviest variation doubles the inner-layer material
-#     [fcccfg, heavierVTXLOW_100pc]; applied to the stock card, 0.66 % X0.
-#
-# hit_resolution_um: 2.0 to 6.0 um
-#   - Baseline 3 um is the FCC-ee requirement [VXD p.3], not yet achieved by
-#     the IDEA reference sensor: ARCADIA and MOSAIX resolutions "are only
-#     ~5 um" [VXD p.6]; ARCADIA MD3 minimum residual width 4.6-4.7 um at
-#     25 um pitch [MD3 p.6].
-#   - Lower: best measured MAPS resolutions, < 2 um at 15 um pitch (CE-65v2
-#     standard process) [CE65 p.6] and RMS 1.89 +- 0.04 um at 10 um pitch
-#     [FASTPIX p.10]. FCC's 1 um variation [fcccfg] has no measured basis.
-#   - Upper: 6 um, FCC's worse-resolution variation [fcccfg,
-#     worse_singlehitReso_100pc]; covers today's ARCADIA (~4.7-5 um).
-BOUNDS = {
-    "inner_radius_mm": (13.7, 17.5),
-    "material_x0_percent": (0.075, 0.66),
-    "hit_resolution_um": (2.0, 6.0),
-}
-
-# Outer limits for "beyond baseline" scan points. A design between BOUNDS and
-# EXTENDED_BOUNDS can be built, but evaluate() only runs it when asked to
-# (--beyond-baseline), and result.json records beyond_baseline = true.
-#
-# inner_radius_mm down to 12.5 mm: CLD's first layer radius [VXD p.4]. For
-#   IDEA this needs less than the 2 mm insertion clearance or a smaller beam
-#   pipe. The vertexing paper's "advanced VXD" table lists a smaller r_min,
-#   together with better resolution and a lighter vertex detector and beam
-#   pipe, as the way to a "~2 reduction of sigma_d0" [VXD p.5, Table 3].
-EXTENDED_BOUNDS = {
-    **BOUNDS,
-    "inner_radius_mm": (12.5, BOUNDS["inner_radius_mm"][1]),
-}
+_FCC = colliders.get("fcc-ee")
+SILICON_X0_M = _FCC.silicon_x0_m
+BOUNDS = _FCC.bounds
+EXTENDED_BOUNDS = _FCC.extended_bounds
 
 
 def _within(design: Design, bounds: dict[str, tuple[float, float]]) -> list[str]:
@@ -121,79 +71,101 @@ def _within(design: Design, bounds: dict[str, tuple[float, float]]) -> list[str]
 
 @dataclass(frozen=True)
 class Design:
-    """A design point. Its identity (hash) is the three parameters only."""
+    """A design point: three parameters of the innermost vertex layer, on one collider."""
 
     inner_radius_mm: float
     material_x0_percent: float
     hit_resolution_um: float
+    collider: str = field(default=colliders.DEFAULT)
 
     def __post_init__(self) -> None:
-        outside = _within(self, EXTENDED_BOUNDS)
+        config = colliders.get(self.collider)  # raises for an unknown collider
+        outside = _within(self, config.extended_bounds)
         if outside:
-            raise ValueError("; ".join(outside))
+            raise ValueError(f"{self.collider}: " + "; ".join(outside))
+
+    @property
+    def config(self) -> Collider:
+        return colliders.get(self.collider)
 
     @property
     def beyond_baseline(self) -> bool:
-        """True if any parameter is outside BOUNDS (but inside EXTENDED_BOUNDS)."""
-        return bool(_within(self, BOUNDS))
+        """True if any parameter is outside the collider's BOUNDS (but inside EXTENDED_BOUNDS)."""
+        return bool(_within(self, self.config.bounds))
 
     def check_allowed(self, beyond_baseline: bool = False) -> None:
         """Raise unless the design is within BOUNDS, or beyond_baseline is allowed."""
-        outside = _within(self, BOUNDS)
+        outside = _within(self, self.config.bounds)
         if outside and not beyond_baseline:
             raise ValueError(
                 "; ".join(outside)
                 + " (beyond baseline: pass --beyond-baseline to run it anyway)"
             )
 
-    def to_dict(self) -> dict[str, float]:
-        return asdict(self)
+    def parameters(self) -> dict[str, float]:
+        """The three parameters."""
+        return {p: getattr(self, p) for p in PARAMS}
+
+    def to_dict(self) -> dict:
+        """The three parameters, plus the collider unless it is the default (FCC-ee).
+        Design(**d.to_dict()) == d."""
+        d = self.parameters()
+        if self.collider != colliders.DEFAULT:
+            d["collider"] = self.collider
+        return d
 
     @property
     def run_name(self) -> str:
-        """Run directory name: the three parameters, then the first 6 characters of the
-        hash (so designs that round to the same name stay apart), e.g.
-        r13.70mm_mat0.330pctX0_res3.00um_1f58ca."""
-        return (f"r{self.inner_radius_mm:.2f}mm_mat{self.material_x0_percent:.3f}pctX0_"
+        """Run directory name: the collider's prefix (none for FCC-ee), the three
+        parameters, then the first 6 characters of the hash (so designs that round to the
+        same name stay apart), e.g. r13.70mm_mat0.330pctX0_res3.00um_1f58ca."""
+        return (f"{self.config.run_prefix}r{self.inner_radius_mm:.2f}mm_"
+                f"mat{self.material_x0_percent:.3f}pctX0_"
                 f"res{self.hit_resolution_um:.2f}um_{self.hash[:6]}")
 
     @property
     def hash(self) -> str:
-        """Stable identifier of the three parameters."""
-        text = json.dumps(
-            {k: round(float(v), 6) for k, v in self.to_dict().items()}, sort_keys=True
-        )
+        """Stable identifier: the three parameters, plus the collider unless FCC-ee."""
+        key = {k: round(float(v), 6) for k, v in self.parameters().items()}
+        if self.collider != colliders.DEFAULT:
+            key["collider"] = self.collider
+        text = json.dumps(key, sort_keys=True)
         return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def baseline(collider: str = colliders.DEFAULT) -> Design:
+    """The collider's reference detector, in design units."""
+    return Design(**colliders.get(collider).baseline, collider=collider)
 
 
 # The stock IDEA card's innermost layer (r = 0.0137 m, w = 0.000309 m of
 # silicon, 3e-06 m resolution) expressed in design units.
-BASELINE = Design(
-    inner_radius_mm=13.7,
-    material_x0_percent=100 * 0.000309 / SILICON_X0_M,  # 0.32977... % X0
-    hit_resolution_um=3.0,
-)
+BASELINE = baseline("fcc-ee")
 
 
 def card_values(design: Design) -> dict[str, str]:
     """Card text for each placeholder, converted to the card's SI units."""
     si = {
         "inner_radius_mm": design.inner_radius_mm / 1e3,
-        "material_x0_percent": design.material_x0_percent / 100 * SILICON_X0_M,
+        "material_x0_percent": design.material_x0_percent / 100 * design.config.silicon_x0_m,
         "hit_resolution_um": design.hit_resolution_um / 1e6,
     }
     return {name: CARD_FORMAT.format(value) for name, value in si.items()}
 
 
-def render_card(design: Design, template: Path, output: Path) -> Path:
-    """Fill the @@name@@ placeholders of a card template and write the card."""
+def render_card(design: Design, template: Path | None, output: Path) -> Path:
+    """Fill the @@name@@ placeholders of a card template and write the card.
+
+    template=None uses the design's collider template (design.config.template).
+    """
+    template = Path(template) if template is not None else design.config.template
     text = template.read_text()
     values = card_values(design)
-    for field in fields(design):
-        placeholder = f"@@{field.name}@@"
+    for name in PARAMS:
+        placeholder = f"@@{name}@@"
         if placeholder not in text:
             raise ValueError(f"{template} has no placeholder {placeholder}")
-        text = text.replace(placeholder, values[field.name])
+        text = text.replace(placeholder, values[name])
     if "@@" in text:
         raise ValueError(f"{template} has placeholders that Design does not fill")
     output.parent.mkdir(parents=True, exist_ok=True)

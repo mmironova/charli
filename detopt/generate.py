@@ -41,7 +41,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import _rootutil
+from . import _rootutil, whizard
 from . import samples as samples_module
 from .samples import EOS_SERVER, Sample
 
@@ -98,15 +98,35 @@ def _new_manifest(sample: Sample) -> dict:
     }
 
 
+def _whizard_cross_section_pb(sample: Sample, manifest: dict) -> float | None:
+    """Inverse-variance mean of the chunks' Whizard cross-sections, times the YR4 branching
+    ratio of the forced Higgs decay (1 for inclusive decays or no Higgs), in pb."""
+    rows = [(i["whizard_sigma_fb"], i["whizard_sigma_err_fb"]) for i in manifest["inputs"]]
+    if not rows:
+        return None
+    w = [1 / e ** 2 for _, e in rows]
+    sigma_fb = sum(s * wi for (s, _), wi in zip(rows, w)) / sum(w)
+    manifest["whizard_sigma_fb"] = sigma_fb
+    manifest["whizard_sigma_err_fb"] = sum(w) ** -0.5
+    br = samples_module.HIGGS_BR[sample.higgs_decay] if sample.higgs_decay else 1.0
+    manifest["higgs_branching_ratio"] = br
+    factor = whizard.CROSS_SECTION_FACTOR.get(sample.whizard_process, 1.0)
+    manifest["cross_section_factor"] = factor
+    return sigma_fb * br * factor / 1e3
+
+
 def _write_manifest(sample: Sample, manifest: dict, root: Path) -> None:
-    if sample.source == "pythia8":
+    if sample.source == "whizard":
+        manifest["cross_section_pb"] = _whizard_cross_section_pb(sample, manifest)
+    if sample.source in ("pythia8", "whizard"):
         generated = sum(i["generated"] for i in manifest["inputs"])
         accepted = available_events(manifest)
         manifest["filter_efficiency"] = accepted / generated if generated else None
     else:
         manifest["filter_efficiency"] = 1.0
     eff = manifest["filter_efficiency"]
-    manifest["effective_cross_section_pb"] = sample.cross_section_pb * eff if eff else None
+    xsec = manifest["cross_section_pb"] if sample.source == "whizard" else sample.cross_section_pb
+    manifest["effective_cross_section_pb"] = xsec * eff if (eff and xsec) else None
     text = json.dumps(manifest, indent=2)
     path = sample_dir(sample, root) / "manifest.json"
     tmp = path.with_suffix(".json.tmp")
@@ -296,7 +316,9 @@ def generate_pythia_chunk(sample: Sample, k: int, root: Path) -> dict:
     }
 
 
-def prepare_pythia8(sample: Sample, target: int, root: Path, workers: int) -> dict:
+def prepare_pythia8(sample: Sample, target: int, root: Path, workers: int, chunk_fn=None) -> dict:
+    """Generate chunks until target events pass the sample's filter (Pythia8 or Whizard)."""
+    chunk_fn = chunk_fn or generate_pythia_chunk
     sample_dir(sample, root).mkdir(parents=True, exist_ok=True)
     manifest = load_manifest(sample, root) or _new_manifest(sample)
     while available_events(manifest) < target:
@@ -306,37 +328,79 @@ def prepare_pythia8(sample: Sample, target: int, root: Path, workers: int) -> di
             n_new = 1  # first chunk measures the filter efficiency
         else:
             per_chunk = available_events(manifest) / len(manifest["inputs"])
+            if per_chunk == 0:
+                raise RuntimeError(f"{sample.name}: no events passed in {len(manifest['inputs'])} chunk(s); "
+                                   f"see the chunk logs in {sample_dir(sample, root)}")
             n_new = max(1, math.ceil((target - available_events(manifest)) / per_chunk))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            new = list(pool.map(lambda k: generate_pythia_chunk(sample, k, root),
+            new = list(pool.map(lambda k: chunk_fn(sample, k, root),
                                 range(next_k, next_k + n_new)))
         manifest["inputs"] = sorted(manifest["inputs"] + new, key=lambda i: i["seed"])
         _write_manifest(sample, manifest, root)
+        eff = manifest["filter_efficiency"]
         print(f"{sample.name}: {len(manifest['inputs'])} chunks, {available_events(manifest)} events, "
-              f"efficiency {manifest['filter_efficiency']:.4f}", flush=True)
+              f"efficiency {'none' if eff is None else f'{eff:.4f}'}", flush=True)
     _write_manifest(sample, manifest, root)
     return manifest
+
+
+# Whizard samples: generated events per chunk (one Whizard run, integration included).
+WHIZARD_CHUNK_EVENTS = {True: 20000, False: 10000}  # key: sample.filter_higgs
+
+
+def generate_whizard_chunk(sample: Sample, k: int, root: Path) -> dict:
+    """Chunk k of a Whizard sample (seed seed_base + k for Whizard and Pythia): hard process,
+    Higgs decay, shower and hadronisation, then the Higgs acceptance filter if asked."""
+    sdir = sample_dir(sample, root)
+    seed = sample.seed_base + k
+    n_gen = WHIZARD_CHUNK_EVENTS[sample.filter_higgs]
+    lhe, sigma_fb, err_fb = whizard.run(sample.whizard_process, seed, n_gen, sdir / f"whizard_{k:03d}")
+    extra = [samples_module.HIGGS_DECAYS[sample.higgs_decay]] if sample.higgs_decay else []
+    extra += [whizard.PYTHIA_EXTRA[sample.whizard_process]] if sample.whizard_process in whizard.PYTHIA_EXTRA else []
+    cmd = sdir / f"chunk_{k:03d}.cmd"
+    cmd.write_text(whizard.pythia_card(lhe, n_gen, seed, "\n".join(extra) or None))
+    raw = sdir / f"chunk_{k:03d}.unfiltered.root"
+    raw.unlink(missing_ok=True)
+    _run(["DelphesPythia8", str(GENERATOR_ONLY_CARD), str(cmd), str(raw)], sdir / f"chunk_{k:03d}.log")
+    generated = root_entries(raw, "Delphes")
+    out = sdir / f"chunk_{k:03d}.root"
+    if sample.filter_higgs:
+        lo, hi = samples_module.HIGGS_FILTER_THETA_DEG
+        accepted = int(_rootutil.run("filter_higgs", raw, out, lo, hi))
+        raw.unlink()
+    else:
+        raw.replace(out)
+        accepted = generated
+    lhe.unlink()  # the generator-level ROOT file keeps the events; the LHE is not needed
+    return {"file": out.name, "seed": seed, "generated": generated, "events": accepted,
+            "whizard_sigma_fb": sigma_fb, "whizard_sigma_err_fb": err_fb}
 
 
 def prepare(sample: Sample, target: int, root: Path | None = None, workers: int = 4) -> dict:
     root = root or gen_root()
     if sample.source == "stdhep":
         return prepare_stdhep(sample, target, root)
-    return prepare_pythia8(sample, target, root, workers)
+    return prepare_pythia8(sample, target, root, workers,
+                           generate_whizard_chunk if sample.source == "whizard" else generate_pythia_chunk)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Produce the shared generator-level events once.")
     parser.add_argument("--events-per-sample", type=int, required=True)
-    parser.add_argument("--samples", nargs="*", help="default: all samples")
+    parser.add_argument("--samples", nargs="*", help="default: all samples of the collider")
+    parser.add_argument("--collider", default="fcc-ee", choices=sorted(samples_module.FOR_COLLIDER))
     parser.add_argument("--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 4)))
     args = parser.parse_args()
 
-    for tool in ("xrdcp", "xrdfs", "pigz", "DelphesSTDHEP_EDM4HEP", "DelphesSTDHEP", "DelphesPythia8"):
+    chosen = samples_module.get(args.samples, args.collider)
+    tools = ["DelphesPythia8"]
+    if any(s.source == "stdhep" for s in chosen):
+        tools += ["xrdcp", "xrdfs", "pigz", "DelphesSTDHEP_EDM4HEP", "DelphesSTDHEP"]
+    if any(s.source == "whizard" for s in chosen):
+        tools += ["whizard"]
+    for tool in tools:
         if shutil.which(tool) is None:
             raise SystemExit(f"{tool} not found: run this inside the container (./run.sh ...)")
-
-    chosen = samples_module.get(args.samples)
     # stdhep downloads run side by side; Pythia8 chunks share the remaining workers.
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futures = {s.name: pool.submit(prepare, s, args.events_per_sample * s.events_scale, None,
@@ -347,7 +411,7 @@ def main() -> None:
                 m = fut.result()
                 eff = m["filter_efficiency"]
                 print(f"DONE {name}: {available_events(m)} events, "
-                      f"{len(m['inputs'])} inputs, efficiency {eff:.4f}", flush=True)
+                      f"{len(m['inputs'])} inputs, efficiency {'none' if eff is None else f'{eff:.4f}'}", flush=True)
             except Exception as exc:  # report every sample before failing
                 failed.append(name)
                 print(f"FAILED {name}: {exc}", flush=True)

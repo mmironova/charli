@@ -48,6 +48,12 @@ from . import samples as samples_module
 from .samples import Sample
 
 OUTPUT_CONFIG = generate.OUTPUT_CONFIG
+# EDM4hep output configuration per collider (the collection names of its Delphes card).
+OUTPUT_CONFIGS = {"fcc-ee": OUTPUT_CONFIG, "muon-collider": generate.CARDS / "edm4hep_output_config_maia.tcl"}
+
+
+def output_config(sample_name: str) -> Path:
+    return OUTPUT_CONFIGS[samples_module.BY_NAME[sample_name].collider]
 
 # 1: plain Delphes random stream. 2: common random numbers (crn_card, detopt plugin).
 SIMULATION_VERSION = 2
@@ -73,9 +79,15 @@ def plugin_library() -> Path:
 
 def crn_card(card_text: str) -> str:
     """The design card with the common-random-number modules (see the module docstring)."""
+    # DetoptReseedEvent goes first in the execution path, with the first module's indent
+    # (IDEA: "\n\n  TruthVertexFinder"; MAIA: "\n    ParticlePropagator").
+    first = re.findall(r"set ExecutionPath \{\n(\n?)([ \t]+)(\w+)", card_text)
+    if len(first) != 1:
+        raise RuntimeError("crn_card: expected exactly one 'set ExecutionPath {' in the card")
+    blank, indent, module = first[0]
     edits = [
-        ("set ExecutionPath {\n\n  TruthVertexFinder",
-         "set ExecutionPath {\n\n  DetoptReseedEvent\n  TruthVertexFinder"),
+        (f"set ExecutionPath {{\n{blank}{indent}{module}",
+         f"set ExecutionPath {{\n{blank}{indent}DetoptReseedEvent\n{indent}{module}"),
         ("module TrackCovariance TrackSmearing {\n\n    set InputArray TrackMergerPre/tracks\n",
          "module TrackCovarianceCRN TrackSmearing {\n\n    set CRNInputArray TrackMergerPre/tracks\n"
          "    set InputArray TrackSmearing/onetrack\n"),
@@ -168,7 +180,7 @@ def _segment_paths(p: dict[str, Path], k: int) -> dict[str, Path]:
 
 
 def _delphes(src: str | Path, sp: dict[str, Path], card_text: str, n: int, seed: int,
-             job_seed: int, first_event: int) -> int:
+             job_seed: int, first_event: int, config: Path = OUTPUT_CONFIG) -> int:
     """Run Delphes on n events of src; first_event is the index in the job's input
     file of the first event of src (the common random numbers are keyed on it)."""
     sp["card"].write_text(
@@ -181,7 +193,7 @@ def _delphes(src: str | Path, sp: dict[str, Path], card_text: str, n: int, seed:
     env = dict(os.environ, LD_PRELOAD=":".join(filter(None, [str(plugin_library()), os.environ.get("LD_PRELOAD")])))
     with open(sp["log"], "w") as log:
         return subprocess.run(
-            ["DelphesROOT_EDM4HEP", str(sp["card"]), str(OUTPUT_CONFIG), str(sp["out"]), str(src)],
+            ["DelphesROOT_EDM4HEP", str(sp["card"]), str(config), str(sp["out"]), str(src)],
             stdout=log, stderr=subprocess.STDOUT, env=env,
         ).returncode
 
@@ -197,7 +209,7 @@ def _find_bad_event(job: Job, first_candidate: int, card_text: str, sp: dict[str
     try:
         for idx in range(first_candidate, min(job.events, first_candidate + _MAX_PROBES)):
             _rootutil.run("slice", job.input, probe_input, idx, 1)
-            if _delphes(probe_input, probe, card_text, 1, job.delphes_seed, job.delphes_seed, idx) != 0:
+            if _delphes(probe_input, probe, card_text, 1, job.delphes_seed, job.delphes_seed, idx, output_config(job.sample)) != 0:
                 if "CovSmear" not in probe["log"].read_text(errors="replace"):
                     raise RuntimeError(f"Delphes failed on event {idx} of {job.input}; see {probe['log']}")
                 return idx
@@ -241,7 +253,7 @@ def _run_job(job: Job, card_text: str, sim_dir: Path) -> tuple[list[dict], list[
         if start > 0:
             _rootutil.run("slice", job.input, sp["input"], start, n)
             src = sp["input"]
-        rc = _delphes(src, sp, card_text, n, seed, job.delphes_seed, start)
+        rc = _delphes(src, sp, card_text, n, seed, job.delphes_seed, start, output_config(job.sample))
         if rc == 0:
             segments.append({"output": str(sp["out"]), "first": start, "events": n, "delphes_seed": seed})
             break
@@ -252,7 +264,7 @@ def _run_job(job: Job, card_text: str, sim_dir: Path) -> tuple[list[dict], list[
                               card_text, sp)
         good = bad - start
         if good > 0:
-            if _delphes(src, sp, card_text, good, seed, job.delphes_seed, start) != 0:
+            if _delphes(src, sp, card_text, good, seed, job.delphes_seed, start, output_config(job.sample)) != 0:
                 raise RuntimeError(f"Delphes failed again for {job.sample} part {job.part} "
                                    f"before event {bad}; see {sp['log']}")
             segments.append({"output": str(sp["out"]), "first": start, "events": good, "delphes_seed": seed})
@@ -268,14 +280,14 @@ def _run_job(job: Job, card_text: str, sim_dir: Path) -> tuple[list[dict], list[
 
 def simulate(card: Path, run_dir: Path, n_events: int, seed: int,
              sample_names: list[str] | None = None, workers: int | None = None,
-             gen_dir: Path | None = None) -> list[Path]:
+             gen_dir: Path | None = None, collider: str = "fcc-ee") -> list[Path]:
     """Run Delphes with this card on the signal and background samples.
 
     Returns the EDM4hep files written under run_dir / "sim"; sim/manifest.json
     has, per sample, the effective cross-section and the events simulated
     (n_events minus the rare events Delphes cannot process, which are listed).
     """
-    chosen = samples_module.get(sample_names)
+    chosen = samples_module.get(sample_names, collider)
     plugin = plugin_library()  # fail before starting any job
     jobs, manifests = plan(card, n_events, seed, chosen, gen_dir)
     sim_dir = run_dir / "sim"

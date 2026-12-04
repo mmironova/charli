@@ -11,7 +11,11 @@
 //   DetoptReseed        reseeds gRandom per event (put first in the ExecutionPath);
 //   TrackCovarianceCRN  is Delphes' TrackCovariance, run one track at a time with
 //                       gRandom reseeded per track, then reseeded again for the
-//                       modules after it.
+//                       modules after it. A smeared track whose momentum, impact
+//                       parameters or their errors are not finite is dropped (counted,
+//                       printed at the end): TrackCovariance returns NaN for rare
+//                       displaced tracks in the MAIA geometry, which crashes the jet
+//                       clustering. FCC-ee (IDEA) has none.
 // Global card parameters (written by detopt/simulate.py):
 //   set DetoptSeed <job seed>   set DetoptFirstEvent <index of the job's first event in its input file>
 
@@ -61,6 +65,8 @@ private:
   const TObjArray *fAllTracks = nullptr; //! the real input (CRNInputArray)
   TIterator *fItAllTracks = nullptr; //!
   TObjArray *fOneTrack = nullptr; //! what TrackCovariance reads (its InputArray)
+  TObjArray *fOutTracks = nullptr; //! TrackCovariance's output array (OutputArray)
+  Long64_t fDroppedNonFinite = 0;
 
   ClassDef(TrackCovarianceCRN, 1)
 };
