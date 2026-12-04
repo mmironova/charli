@@ -1,5 +1,5 @@
 #!/bin/bash
-# One design point per array task. Not yet run on Perlmutter.
+# One design point per array task.
 #
 #   sbatch --array=1-10 slurm/evaluate_array.sh designs.txt
 #
