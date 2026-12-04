@@ -23,7 +23,7 @@ separate so that H -> gg has its own categories, as in the note's analysis II.
 DETOPT_TAGGER=stock instead uses the stock FCC ParticleNet model
 (IDEA_240_dolores_12_04_2023, 7 outputs) as computed in the ntuples; it was
 trained on 2023 software and is known to mismatch today's simulation (see
-README). DETOPT_STOCK_SCORES=1 computes the stock scores as well, for
+docs/fcc_ee_analysis.md). DETOPT_STOCK_SCORES=1 computes the stock scores as well, for
 comparisons.
 """
 

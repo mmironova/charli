@@ -13,7 +13,7 @@ Study Ref. [64]); local copy refs/fccnote_hadronic_higgs_3jjdh-6fz97.pdf.
 - Both channels: categories from the summed jet scores K = K1 + K2 (Section
   7.1.2): B/C/S/G-like by the largest component, three purities each (Table 13).
 
-Deviations from the note are listed in README.md ("Analysis and fit").
+Deviations from the note are listed in docs/fcc_ee_analysis.md.
 
 Stage 1 (``make_ntuple``, one worker process per file and channel): selection,
 exclusive Durham clustering into two jets, stock-tagger scores, observables.
