@@ -38,8 +38,8 @@ impact-parameter resolution of a \textsc{Geant4} simulation of the IDEA vertex d
 \tbc{2--13\%}. Its gradients let all \tbc{15} radius, material and resolution parameters of
 the five IDEA vertex barrel layers be optimised together, at \tbc{$\sim$1\,s} per gradient
 over a charm-jet track sample. We map the trade-off between impact-parameter resolution,
-silicon area and sensor-technology effort, and evaluate thin-film sensors for the
-outer layers.
+silicon area and sensor-technology effort, and check the predicted gain of an optimised
+design with the full simulation, tagging and fit chain for $\sigma(\mu_{c\bar c})$.
 \end{abstract}
 
 %-------------------------------------------------------------------------------
@@ -77,7 +77,8 @@ MODE~\cite{MODE:2022znx}. \todo{one-line characterisation of each, checked again
 Here we make the covariance calculation itself differentiable. \todo{contributions list:
 (i) model with exact MS propagation, z and disks; (ii) validation against Delphes and
 Geant4; (iii) per-layer sensitivities; (iv) gradient-based optimisation of 15 parameters
-with physics-weighted objective and explicit costs; (v) thin-film scenario.}
+with physics-weighted objective and explicit costs; (v) full-chain check of the predicted
+$\sigma(\mu_{c\bar c})$ gain.}
 The detector is the vertex detector of the IDEA concept~\cite{IDEAStudyGroup:2025gbt} for
 FCC-ee~\cite{FCC:2025lpp}, whose requirements are summarised in Ref.~\cite{Ilg:2025iaj}.
 
@@ -180,20 +181,14 @@ FCC-ee~\cite{FCC:2025lpp}, whose requirements are summarised in Ref.~\cite{Ilg:2
 \todo{results once the fronts are in; radii-only without cost pushes L2--L5 to the envelope
 edge, the area cost is what keeps them compact}
 
-\subsection{Thin-film sensors}
-% No measured MIP performance exists for thin-film trackers (best a-Si:H S/N ~5,
-% \cite{Menichelli:2020xvy,Menichelli:2022hng,Aleksan:1990tx,Kim:2022xfg}). Projected:
-% ~1% X0, < 10 um \cite{Metcalfe:2014nma}, ~100x cheaper \cite{Hoeferkamp:2022qwg}.
-% Comparison: ITS3-like 0.075-0.09% \cite{IDEAStudyGroup:2025gbt,Abdelrahman:2025vkk};
-% ATLASPix3 \cite{Andreazza:2025lwd,Ustuner:2025zus}.
-% Result: thin film in L4--5 at 1% X0 and 10 um costs +1.6% in resolution; in L1 +43%,
-% L1--3 +107%. Inner thin film would need <~0.3% X0 and 3 um to match the baseline.
-\begin{figure}[t]
-  \centering
-  \includegraphics[width=0.65\textwidth]{thinfilm}
-  \caption{\todo{caption}}
-  \label{fig:thinfilm}
-\end{figure}
+% Thin film: kept to one paragraph (decided 2026-12-04); the scan
+% (scripts/difftracker_optimise.py thinfilm_*, fronts/thinfilm.pdf) is not shown.
+\paragraph{Cheaper sensors in the outer layers.} The elasticities also say where a cheaper,
+worse technology costs little. As an example we take projected thin-film sensors,
+\tbc{1\%}\,$X_0$ and \tbc{10\,µm}~\cite{Metcalfe:2014nma}, for which no measured
+performance for minimum-ionising particles exists yet~\cite{Menichelli:2022hng}: in layers
+4--5 they worsen $J$ by \tbc{1.6\%} (about \tbc{0.2\%} in $\sigma(\mu_{c\bar c})$), in layer~1
+by \tbc{43\%}. \todo{check the two citations carry these claims}
 
 %-------------------------------------------------------------------------------
 \section{From impact-parameter resolution to $\sigma(\mu_{c\bar c})$}
