@@ -13,6 +13,10 @@
 # beyond-baseline allows a design outside design.BOUNDS (up to design.EXTENDED_BOUNDS),
 # e.g. "12.5 0.3298 3 beyond-baseline".
 #
+# DETOPT_COLLIDER=muon-collider evaluates a muon collider (MAIA, 10 TeV) design instead
+# (default fcc-ee), e.g. the MAIA baseline at the 10k-event samples:
+#   DETOPT_COLLIDER=muon-collider DETOPT_N_EVENTS=10000 sbatch --array=1 slurm/evaluate_array.sh designs/maia_baseline.txt
+#
 # A design from scratch takes about 0.65 h on 64 CPUs at 100k events per sample (simulation
 # ~17 min, ntuples ~5 min, tagger ~15 min, histograms and fit ~2 min), and scales about
 # linearly with DETOPT_N_EVENTS (500k: ~3.2 h, so pass --time=06:00:00); a design with
@@ -44,14 +48,15 @@ done
 cd "$SLURM_SUBMIT_DIR"
 source ./setup.sh
 n_events="${DETOPT_N_EVENTS:-100000}"
+collider="${DETOPT_COLLIDER:-fcc-ee}"
 
 # Work on scratch; $DETOPT_RUNS on CFS stays the durable record.
 outputs="$DETOPT_RUNS"
 work="${DETOPT_SCRATCH_RUNS:?SCRATCH is not set, so DETOPT_SCRATCH_RUNS is empty}"
 
 name=$(./run.sh python -c \
-    'import sys; from detopt.design import Design; from detopt.evaluate import run_name; print(run_name(Design(*map(float, sys.argv[1:4])), int(sys.argv[4]), int(sys.argv[5])))' \
-    "$radius" "$material" "$resolution" "$seed" "$n_events")
+    'import sys; from detopt.design import Design; from detopt.evaluate import run_name; print(run_name(Design(*map(float, sys.argv[1:4]), collider=sys.argv[6]), int(sys.argv[4]), int(sys.argv[5])))' \
+    "$radius" "$material" "$resolution" "$seed" "$n_events" "$collider")
 echo "design $radius $material $resolution seed $seed -> $name (work: $work/$name, outputs: $outputs/$name)"
 
 # Never recompute: seed scratch with a result already kept on CFS, so evaluate
@@ -67,6 +72,7 @@ DETOPT_RUNS="$work" ./run.sh python -m detopt.evaluate \
     --hit-resolution-um "$resolution" \
     --n-events "$n_events" \
     --seed "$seed" \
+    --collider "$collider" \
     ${flags[@]+"${flags[@]}"}
 
 # Copy the summary back to CFS. Bulky files (EDM4hep, ntuples, templates) stay on scratch.

@@ -50,8 +50,16 @@ TRAINING_SAMPLES = {
     "wzp6_ee_nunuH_Huu_ecm240": "Q",
     "wzp6_ee_nunuH_Hdd_ecm240": "Q",
     "wzp6_ee_nunuH_Htautau_ecm240": "TAU",
+    # Muon collider (10 TeV, MAIA): WW-fusion H nu nubar with forced Higgs decays.
+    "mucoll_nunuH_Hbb": "B",
+    "mucoll_nunuH_Hcc": "C",
+    "mucoll_nunuH_Hgg": "G",
+    "mucoll_nunuH_Hlight": "Q",
+    "mucoll_nunuH_Htautau": "TAU",
 }
 TRAINING_CHANNEL = "nunu"
+# Channel whose ntuples train the tagger, per collider (FCC-ee: nunu; muon collider: vbf).
+TRAINING_CHANNELS = ("nunu", "vbf")
 N_TRACKS = 25
 TRACK_FEATURES = ("d0", "z0", "sigma_d0", "sigma_z0", "sip2d", "sip3d", "jetdist_sig",
                   "erel_log", "thetarel", "phirel")
@@ -124,7 +132,12 @@ RVF detopt_track_block(int j, int nt, const RVVF& q, const RVVF& dxy, const RVVF
   RVF out(nt * nf, 0.f);
   if (j < 0 || j >= (int)q.size()) return out;
   std::vector<int> idx;
-  for (int i = 0; i < (int)q[j].size(); ++i) if (q[j][i] != 0) idx.push_back(i);
+  // Charged constituents only; a track with non-finite parameters (TrackCovariance can
+  // return NaN at the edge of the MAIA acceptance) is skipped. FCC-ee has none.
+  for (int i = 0; i < (int)q[j].size(); ++i)
+    if (q[j][i] != 0 && std::isfinite(dxy[j][i]) && std::isfinite(dz[j][i]) && std::isfinite(dxydxy[j][i]) &&
+        std::isfinite(dzdz[j][i]) && std::isfinite(sip2d[j][i]) && std::isfinite(sip3d[j][i]) && std::isfinite(jds[j][i]))
+      idx.push_back(i);
   std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) { return std::abs(sip3d[j][a]) > std::abs(sip3d[j][b]); });
   for (int k = 0; k < (int)idx.size() && k < nt; ++k) {
     const int i = idx[k];
@@ -437,7 +450,7 @@ def train_and_apply(ntuple_files: list[Path], run_dir: Path, seed: int) -> list[
     train_files, trks, jets, labels = [], [], [], []
     for f, d in loaded.items():
         sample = f.parent.name
-        if d is None or sample not in TRAINING_SAMPLES or not f.name.endswith(f"_{TRAINING_CHANNEL}.root"):
+        if d is None or sample not in TRAINING_SAMPLES or not any(f.name.endswith(f"_{ch}.root") for ch in TRAINING_CHANNELS):
             continue
         is_train = np.repeat(training_mask(sample, offsets[ntuple_key(f)] + d[2]), 2)  # both jets
         trks.append(d[0][is_train]); jets.append(d[1][is_train])
