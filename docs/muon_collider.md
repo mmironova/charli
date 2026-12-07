@@ -41,6 +41,27 @@ Validation against the MAIA paper's no-BIB single-muon resolutions:
 (`./run-mucoll.sh`) is needed only to rebuild the geometry (`fullsim/maia_material.py`)
 and for Geant4 work on the BIB samples.
 
+BIB proxy in the fast chain (feasibility estimate, not a simulation). Delphes has no BIB, so
+without it the inner radius has no measurable effect. `--bib-proxy powerlaw|flux` (design-file
+token `bib=powerlaw` or `bib=flux`) adds the one track-level BIB effect the MAIA paper reports:
+- **Calibration.** Track efficiency at 30 mm, MAIA v1 Sec. V.1: barrel 99.6 → 96.3 %, endcap
+  89.7 → 70.5 %, i.e. 3.3 % and 21 % of tracks lost. The same section finds the impact-parameter
+  resolution "unaffected by the presence of BIB" (its d0 cores with and without BIB agree to
+  1.00 ± 0.02), so the proxy does not smear.
+- **Scaling with radius (assumption).** The whole loss scales with the in-window BIB hit density
+  of the innermost layer, D(R)/D(30 mm), from the power-law fit or the primary-flux model of the
+  BIB_v9 study. This is the largest radius dependence the proxy can have; a share of the loss
+  from the fixed outer layers would not move.
+- **In the card.** A Delphes `Efficiency` module after `TrackSmearing` drops smeared tracks,
+  barrel and endcap split at 40° in the momentum's polar angle. It is followed by a reseed with
+  the smearing's own after-tracks tag, so every kept track is smeared exactly as without the
+  proxy, and designs with the same seed keep nested sets of tracks.
+- **Not modelled.** Fake tracks, merged or wrong hits, and IPP.
+- At 26 / 30 / 40 mm it keeps 95.6 / 96.7 / 98.1 % of barrel tracks and 71.8 / 78.6 / 87.7 %
+  of endcap tracks (power law; the flux model gives 94.5 % and 64.5 % at 26 mm).
+- Runs are named `..._bib-<model>_<hash>`; designs without the proxy keep their names.
+  Design list: `designs/maia_bib_proxy.txt`.
+
 Further scripts:
 
 | Script | Makes |
@@ -50,5 +71,7 @@ Further scripts:
 | `scripts/mucoll_bib_hit_density.py <BIB dir>` | BIB SimHit density per layer and fit against radius |
 | `scripts/mucoll_bib_primary_flux.py <BIB dir>` | primary-particle flux through any radius (the extrapolation model) |
 | `scripts/mucoll_bib_hit_density_plot.py` | the two BIB density plots and `extrapolation_model.json` |
+| `scripts/mucoll_bib_proxy_compare.py [OUT_JSON]` | runs with and without the BIB proxy, paired by seed (`designs/maia_bib_proxy.txt`) |
+| `scripts/mucoll_bib_proxy_plot.py` | σ(μ_cc), σ(μ_bb) against radius with and without the BIB proxy (`$DETOPT_RUNS/mucoll_bib_proxy/`) |
 
 The BIB scripts read the public BIB_v9 files (MAIA_v0, on OSDF: `osdf-director.osg-htc.org/ospool/uc-shared/public/futurecolliders/gregorypenn/BIB_v9/`) and use the MAIAConfig convention of 1667 files per beam = one bunch crossing.

@@ -39,17 +39,25 @@ so rendering the FCC-ee ``BASELINE`` gives back the stock card byte for byte.
 Identity: an FCC-ee design's hash and run name are those of its three parameters only
 (unchanged, so existing runs stay valid); other colliders add their name to the hash
 and a prefix to the run name, so equal numbers on two colliders never share a run.
+
+BIB proxy (muon collider only): ``bib_proxy="powerlaw"`` or ``"flux"`` drops smeared
+tracks with the probability that beam-induced background costs a track
+at the design's radius (colliders/muon_collider.py, bib_track_keep; apply_bib_proxy). It adds
+``bib_proxy`` to the hash and ``_bib-<model>`` to the run name; without it, hashes and run
+names are unchanged.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import colliders
 from .colliders import PARAMS, Collider
+from .colliders import muon_collider as _maia
 
 CARD_FORMAT = "{:.9g}"
 
@@ -125,12 +133,20 @@ class Design:
     material_x0_percent: float
     hit_resolution_um: float
     collider: str = field(default=colliders.DEFAULT)
+    # Beam-induced background proxy, muon collider only: "" (none), "powerlaw" or "flux".
+    bib_proxy: str = ""
 
     def __post_init__(self) -> None:
         config = colliders.get(self.collider)  # raises for an unknown collider
         outside = _within(self, config.extended_bounds)
         if outside:
             raise ValueError(f"{self.collider}: " + "; ".join(outside))
+        if self.bib_proxy:
+            if self.collider != _maia.NAME:
+                raise ValueError(f"bib_proxy is for {_maia.NAME} only, not {self.collider}")
+            if self.bib_proxy not in _maia.BIB_PROXIES:
+                raise ValueError(f"unknown bib_proxy {self.bib_proxy!r}; known: "
+                                 + ", ".join(_maia.BIB_PROXIES))
 
     @property
     def config(self) -> Collider:
@@ -160,6 +176,8 @@ class Design:
         d = self.parameters()
         if self.collider != colliders.DEFAULT:
             d["collider"] = self.collider
+        if self.bib_proxy:
+            d["bib_proxy"] = self.bib_proxy
         return d
 
     @property
@@ -167,9 +185,10 @@ class Design:
         """Run directory name: the collider's prefix (none for FCC-ee), the three
         parameters, then the first 6 characters of the hash (so designs that round to the
         same name stay apart), e.g. r13.70mm_mat0.330pctX0_res3.00um_1f58ca."""
+        bib = f"bib-{self.bib_proxy}_" if self.bib_proxy else ""
         return (f"{self.config.run_prefix}r{self.inner_radius_mm:.2f}mm_"
                 f"mat{self.material_x0_percent:.3f}pctX0_"
-                f"res{self.hit_resolution_um:.2f}um_{self.hash[:6]}")
+                f"res{self.hit_resolution_um:.2f}um_{bib}{self.hash[:6]}")
 
     @property
     def hash(self) -> str:
@@ -177,6 +196,8 @@ class Design:
         key = {k: round(float(v), 6) for k, v in self.parameters().items()}
         if self.collider != colliders.DEFAULT:
             key["collider"] = self.collider
+        if self.bib_proxy:
+            key["bib_proxy"] = self.bib_proxy
         text = json.dumps(key, sort_keys=True)
         return hashlib.sha256(text.encode()).hexdigest()[:12]
 
@@ -216,6 +237,58 @@ def render_card(design: Design, template: Path | None, output: Path) -> Path:
         text = text.replace(placeholder, values[name])
     if "@@" in text:
         raise ValueError(f"{template} has placeholders that Design does not fill")
+    if design.bib_proxy:
+        text = apply_bib_proxy(text, _maia.bib_track_keep(design.inner_radius_mm, design.bib_proxy))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(text)
     return output
+
+
+# BIB proxy card edit. The loss is a Delphes Efficiency module on the smeared tracks, right
+# after TrackSmearing, followed by a reseed with the tag that TrackSmearing (detopt's
+# TrackCovarianceCRN) itself uses for the modules after it (kAfterTracks in
+# delphes/DetoptCRN.cc). So, for the same seed:
+#   - every track is smeared exactly as without the proxy (removing tracks before the
+#     smearing would shift the per-track random numbers, which are keyed on track order);
+#   - each smeared track gets the same uniform number in every design, so a design that
+#     keeps fewer tracks keeps a subset of another's;
+#   - every module after it draws the same numbers as in the card without the proxy.
+# The reseed module needs the CRN cards (simulate.crn_card), as every detopt run uses.
+BIB_PROXY_MODULE = "BIBTrackLoss"
+BIB_PROXY_RESEED = "DetoptReseedAfterBIB"
+BIB_PROXY_RESEED_TAG = -2  # kAfterTracks in delphes/DetoptCRN.cc
+
+
+def apply_bib_proxy(text: str, keep: dict[str, float]) -> str:
+    """Insert the BIB track-loss module after TrackSmearing: it keeps a track with
+    probability keep["barrel"] if its momentum has pT/p >= BIB_SIN_THETA_BARREL and
+    keep["endcap"] otherwise (see colliders/muon_collider.py for why not eta)."""
+    barrel = (f"pt >= {CARD_FORMAT.format(_maia.BIB_SIN_THETA_BARREL)} * "
+              f"sqrt(energy*energy - {CARD_FORMAT.format(_maia.PION_MASS_GEV ** 2)})")
+    endcap = barrel.replace(">=", "<", 1)
+    formula = (f"({barrel}) * ({CARD_FORMAT.format(keep['barrel'])}) + "
+               f"({endcap}) * ({CARD_FORMAT.format(keep['endcap'])})")
+    edits = [
+        (re.compile(r"(\n([ \t]+)TrackSmearing\n)"),
+         lambda m: f"{m.group(1)}{m.group(2)}{BIB_PROXY_MODULE}\n{m.group(2)}{BIB_PROXY_RESEED}\n"),
+        (re.compile(r"(module Merger TrackMerger \{.*?add InputArray )TrackSmearing/tracks", re.S),
+         lambda m: f"{m.group(1)}{BIB_PROXY_MODULE}/tracks"),
+    ]
+    for pattern, new in edits:
+        text, n = pattern.subn(new, text, count=1)
+        if n != 1:
+            raise ValueError(f"apply_bib_proxy: card does not match {pattern.pattern!r}")
+    if "TrackSmearing/tracks" in text:  # only the new module (appended below) may read it
+        raise ValueError("apply_bib_proxy: TrackSmearing/tracks has other readers")
+    return text + f"""
+# detopt BIB proxy (detopt/colliders/muon_collider.py): track loss from beam-induced background
+module Efficiency {BIB_PROXY_MODULE} {{
+    set InputArray TrackSmearing/tracks
+    set OutputArray tracks
+    set EfficiencyFormula {{ {formula} }}
+}}
+
+module DetoptReseed {BIB_PROXY_RESEED} {{
+  set Tag {BIB_PROXY_RESEED_TAG}
+}}
+"""

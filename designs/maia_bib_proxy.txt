@@ -1,0 +1,12 @@
+26.0 0.2127 5.0 bib=powerlaw
+30.0 0.2127 5.0 bib=powerlaw
+40.0 0.2127 5.0 bib=powerlaw
+26.0 0.2127 5.0 bib=flux
+26.0 0.2127 5.0 seed=2 bib=powerlaw
+26.0 0.2127 5.0 seed=3 bib=powerlaw
+26.0 0.2127 5.0 seed=4 bib=powerlaw
+40.0 0.2127 5.0 seed=2 bib=powerlaw
+40.0 0.2127 5.0 seed=3 bib=powerlaw
+40.0 0.2127 5.0 seed=4 bib=powerlaw
+26.0 0.2127 5.0 seed=2 bib=flux
+26.0 0.2127 5.0 seed=3 bib=flux

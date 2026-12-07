@@ -7,11 +7,13 @@
 #   sbatch --qos=debug --time=00:30:00 --cpus-per-task=256 --array=1 slurm/evaluate_array.sh designs/baseline.txt
 #
 # designs.txt has one design per line:
-#   <inner_radius_mm> <material_x0_percent> <hit_resolution_um> [seed=<N>] [beyond-baseline]
+#   <inner_radius_mm> <material_x0_percent> <hit_resolution_um> [seed=<N>] [beyond-baseline] [bib=<model>]
 # seed (default 1, the seed of every design point) sets the Delphes smearing and tagger
 # seeds; other seeds are repeats that measure the noise (run directory <name>_seed<N>).
 # beyond-baseline allows a design outside design.BOUNDS (up to design.EXTENDED_BOUNDS),
 # e.g. "12.5 0.3298 3 beyond-baseline".
+# bib=powerlaw or bib=flux (muon collider only) adds the beam-induced background track-loss
+# proxy of detopt/colliders/muon_collider.py (run directory ..._bib-<model>_<hash>).
 #
 # DETOPT_COLLIDER=muon-collider evaluates a muon collider (MAIA, 10 TeV) design instead
 # (default fcc-ee), e.g. the MAIA baseline at the 10k-event samples:
@@ -37,10 +39,12 @@ line="${DETOPT_LINE:-$SLURM_ARRAY_TASK_ID}"  # DETOPT_LINE: set by evaluate_node
 read -r radius material resolution extra < <(sed -n "${line}p" "$designs")
 flags=()
 seed=1
+bib=""
 for token in ${extra:-}; do
     case "$token" in
         beyond-baseline) flags+=(--beyond-baseline) ;;
         seed=*) seed="${token#seed=}" ;;
+        bib=*) bib="${token#bib=}"; flags+=(--bib-proxy "$bib") ;;
         *) echo "unknown column '$token' in $designs line $line" >&2; exit 1 ;;
     esac
 done
@@ -55,8 +59,8 @@ outputs="$DETOPT_RUNS"
 work="${DETOPT_SCRATCH_RUNS:?SCRATCH is not set, so DETOPT_SCRATCH_RUNS is empty}"
 
 name=$(./run.sh python -c \
-    'import sys; from detopt.design import Design; from detopt.evaluate import run_name; print(run_name(Design(*map(float, sys.argv[1:4]), collider=sys.argv[6]), int(sys.argv[4]), int(sys.argv[5])))' \
-    "$radius" "$material" "$resolution" "$seed" "$n_events" "$collider")
+    'import sys; from detopt.design import Design; from detopt.evaluate import run_name; print(run_name(Design(*map(float, sys.argv[1:4]), collider=sys.argv[6], bib_proxy=sys.argv[7]), int(sys.argv[4]), int(sys.argv[5])))' \
+    "$radius" "$material" "$resolution" "$seed" "$n_events" "$collider" "$bib")
 echo "design $radius $material $resolution seed $seed -> $name (work: $work/$name, outputs: $outputs/$name)"
 
 # Never recompute: seed scratch with a result already kept on CFS, so evaluate

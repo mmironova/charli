@@ -15,6 +15,7 @@ cards/README.md).
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 NAME = "muon-collider"
@@ -90,3 +91,74 @@ BASELINE = {
 # Fixed offset of the outer plane of the double layer (sensor to sensor), metres:
 # VertexBarrel_Sensitive_Thickness + VertexBarrel_DoubleLayer_Gap = 0.05 + 2.0 mm [k4geo].
 DOUBLE_LAYER_OFFSET_M = 0.00205
+
+
+# --- Beam-induced background (BIB) proxy for the fast chain --------------------------------
+# Delphes has no BIB. This proxy adds the one BIB effect MAIA reports at track level, a loss of
+# track efficiency, and scales it with the BIB hit density of the innermost layer at the
+# design's radius. It is a feasibility estimate, not a simulation (docs/muon_collider.md).
+#
+# Calibration at the baseline radius (30 mm), [MAIA] v1 Sec. V.1, single muons, after track
+# cleaning; same events with and without BIB overlay:
+#   - barrel (40 deg < theta < 140 deg): 99.6 % without BIB, 96.3 % with BIB;
+#   - endcap: 89.7 % without, 70.5 % with.
+#   Relative loss: 1 - 96.3/99.6 = 3.31 % (barrel), 1 - 70.5/89.7 = 21.4 % (endcap).
+# What it leaves out, also from [MAIA] v1 Sec. V.1: the impact-parameter resolution "is
+# unaffected by the presence of BIB" (the Gaussian cores of Figs. 15a/15b agree within
+# 1.00 +- 0.02 over 0-1000 GeV, scripts/maia_paper_points.py), so the proxy does not smear.
+# Fake tracks (mostly pT < 1 GeV, large d0, <= 5 hits) are removed by the cleaning cuts in
+# [MAIA] and are not modelled.
+#
+# Scaling with radius (ASSUMPTIONS):
+#   - the whole loss scales linearly with the in-window BIB hit density of the innermost
+#     layer (the maximal radius dependence: other layers' share would not move);
+#   - loss(R) = loss(30 mm) * D(R) / D(30 mm), capped at 1;
+#   - D(R)/D(30 mm) from our BIB_v9 SimHit study (scripts/mucoll_bib_hit_density.py,
+#     scripts/mucoll_bib_primary_flux.py; docs/muon_collider_feasibility.md), two models:
+#       "powerlaw": (R/30.165 mm)^-1.94, the fit to the VXD barrel layers at 30-102 mm;
+#       "flux":     the primary-flux model (straight photons, e+- helices in 5 T), which
+#                   adds the e+- from the beam-pipe surface (24 mm) at small radii.
+#   - The density is taken at the sensor plane, 0.165 mm outside the design radius
+#     (30.0 mm -> 30.165 mm, the layer the density was measured on).
+# Barrel: 40 deg < theta < 140 deg of the track momentum, i.e. pT/p >= sin(40 deg). The Delphes
+# formula gets the track's pT and energy, so p = sqrt(E^2 - m_pi^2) (pion mass for every track:
+# for p > 0.5 GeV the error on sin(theta) is below 0.1 % for e and mu). Its "eta" cannot be used:
+# Delphes' Efficiency module takes eta from the track's exit position, which for tracks that
+# curl out through the endcap (pT below about 1.1 GeV in 5 T) is not the momentum direction, and
+# its ctgTheta variable does not parse in this release ("eta" inside it is substituted first).
+BIB_SIN_THETA_BARREL = math.sin(math.radians(40.0))
+PION_MASS_GEV = 0.13957
+BIB_LOSS_AT_BASELINE = {"barrel": 1 - 96.3 / 99.6, "endcap": 1 - 70.5 / 89.7}
+BIB_SENSOR_OFFSET_MM = 0.165
+BIB_POWER_LAW_N = 1.94
+BIB_REFERENCE_RADIUS_MM = 30.165
+# Primary-flux model, D(R)/D(30.165 mm), from outputs/mucoll_bib_hit_density/
+# extrapolation_model.json (model_ratio_to_30mm).
+BIB_FLUX_MODEL_RATIO = {
+    24.5: 4.0586, 25.0: 2.3398, 26.0: 1.6990, 27.0: 1.4757, 28.0: 1.1996, 29.0: 1.1450,
+    30.165: 1.0, 32.215: 0.8201, 34.0: 0.7022, 37.0: 0.6261, 40.0: 0.5097, 51.165: 0.3398,
+}
+BIB_PROXIES = ("powerlaw", "flux")
+
+
+def bib_density_ratio(inner_radius_mm: float, model: str) -> float:
+    """D(R)/D(30 mm) of the innermost layer's in-window BIB hit density (see above)."""
+    r = inner_radius_mm + BIB_SENSOR_OFFSET_MM
+    if model == "powerlaw":
+        return (r / BIB_REFERENCE_RADIUS_MM) ** -BIB_POWER_LAW_N
+    if model == "flux":
+        radii = sorted(BIB_FLUX_MODEL_RATIO)
+        if not radii[0] <= r <= radii[-1]:
+            raise ValueError(f"flux model covers {radii[0]}-{radii[-1]} mm, not {r} mm")
+        for lo, hi in zip(radii, radii[1:]):
+            if lo <= r <= hi:
+                f = (math.log(r) - math.log(lo)) / (math.log(hi) - math.log(lo))
+                return math.exp((1 - f) * math.log(BIB_FLUX_MODEL_RATIO[lo])
+                                + f * math.log(BIB_FLUX_MODEL_RATIO[hi]))
+    raise ValueError(f"unknown BIB proxy {model!r}; known: {', '.join(BIB_PROXIES)}")
+
+
+def bib_track_keep(inner_radius_mm: float, model: str) -> dict[str, float]:
+    """Fraction of tracks the BIB proxy keeps, barrel and endcap, at this radius."""
+    ratio = bib_density_ratio(inner_radius_mm, model)
+    return {region: max(0.0, 1.0 - loss * ratio) for region, loss in BIB_LOSS_AT_BASELINE.items()}

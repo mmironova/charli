@@ -1,6 +1,6 @@
 # Muon collider (MAIA, 10 TeV) in detopt: feasibility summary
 
-Status 2026-12-04. Every number in the **Measured** sections comes from a run we did; their tables
+Status 2026-12-07. Every number in the **Measured** sections comes from a run we did; their tables
 give the job or script. Numbers in the **Estimates** sections are derived or quoted, and their source
 is given next to them.
 
@@ -86,20 +86,87 @@ because its Whizard unweighting efficiency is only 0.05 %.
   sample is ~10 % of a BX in FLUKA, × 42 φ-rotations ≈ 4.2 BX over 6660 files, which gives about
   1590 files per BX (2609.12054 §2.1, whose ~100 GB per beam matches v9's 105.6 GB). That leaves missing IPP or a different hit definition. No
   public MAIA IPP sample exists; the only public pair file is for MuColl_v1 at 4 T.
+  The MAIA paper itself changed: v1 (2023 lattice, no IPP, Sec. IV.1) says "up to 1600
+  hits/cm²", v2 (EU24 lattice, IPP included, Sec. III.1) "around 30000 hits/cm²", without
+  explaining the change.
+
+## BIB time prefilter (measured)
+
+A BIB primary can make an in-window hit only if it starts early enough: time only grows along its
+path, so it needs t₀ − |v|/c < 0.18 ns (the overlay cut), with t₀ its start time and v its start
+position. Primaries that fail this can be dropped before Geant4 without losing a single in-window
+hit. Counted on 42 of the 202 BIB_v9 files (every fifth file of each beam):
+
+| Primaries | In the sample | Can reach the window | Share |
+|---|---|---|---|
+| Neutrons | 2.46 M | 162 k | **6.6 %** |
+| Photons | 2.30 M | 1.86 M | 81 % |
+| e± | 27.9 k | 24.0 k | 86 % |
+| All | 4.79 M | 2.05 M | 43 % |
+
+Neutrons dominated the re-simulation time (≈ 13 ms each, against < 1 ms per photon or e±), so the
+prefilter cuts the cost per file from ≈ 17 to ≈ 2 CPU-minutes (estimate, from the timings below).
+
+## Fast chain with a BIB track-loss proxy (measured, on an assumed proxy)
+
+The proxy (`--bib-proxy`, docs/muon_collider.md) removes the tracks that BIB costs MAIA, as a
+function of radius:
+- **Calibration at 30 mm:** 3.3 % of tracks lost in the barrel and 21 % in the endcap (MAIA v1
+  Sec. V.1). There is no resolution degradation, because the paper's d0 resolution is unchanged by
+  BIB.
+- **Scaling (assumption):** the loss scales with the innermost layer's in-window hit density, from
+  the power law or the primary-flux model above.
+
+Job 62802576: 12 design points, three debug nodes with four points each, 13–15 min per node,
+**0.72 node-hours**. Results are paired by seed with the no-proxy runs of job 62599554; ± is the
+standard error over seeds. Output: `$DETOPT_RUNS/mucoll_bib_proxy/compare.json`, from
+`scripts/mucoll_bib_proxy_compare.py`.
+
+| | σ(μ_cc) | σ(μ_bb) | Seeds |
+|---|---|---|---|
+| Cost of the proxy at 26 mm, power law | +9.7 ± 0.4 % | +4.6 ± 0.1 % | 4 |
+| Cost of the proxy at 26 mm, flux model | +11.9 ± 0.3 % | +5.7 ± 0.4 % | 3 |
+| Cost of the proxy at 30 mm, power law | +9.1 % | +3.1 % | 1 |
+| Cost of the proxy at 40 mm | +4.0 ± 0.5 % | +2.0 ± 0.2 % | 4 |
+| **26 mm against 40 mm, no proxy** | −1.65 ± 0.37 % | −0.47 ± 0.09 % | 4 |
+| **26 mm against 40 mm, power law** | **+3.8 ± 0.6 %** | **+2.2 ± 0.2 %** | 4 |
+| **26 mm against 40 mm, flux model** (40 mm: power law) | **+6.2 ± 0.3 %** | **+3.2 ± 0.2 %** | 3 |
+
+- **The ranking reverses.** Without BIB, 26 mm is slightly better than 40 mm. With the proxy,
+  40 mm is better by 4–6 % in σ(μ_cc) and 2–3 % in σ(μ_bb), well outside the noise. Inside
+  26–40 mm the outermost radius wins, so the proxy shows no optimum inside the range.
+- **How much this depends on the assumption.** The proxy attributes the whole BIB loss to the
+  innermost layer, so its radius effect is the largest possible. If only a fraction f of the loss
+  scaled with that layer, the BIB part of the 26-to-40 mm difference would shrink roughly in
+  proportion. The ranking would then still reverse for f above about 0.3 (power law) or 0.2
+  (flux model), in a linear estimate.
+- **Not in the proxy.** Fake tracks, wrong hits, IPP, and the pT dependence of the loss: the
+  single-muon numbers are applied to every track. IPP rises steeply at small radius, so adding it
+  would most likely favour larger radii further.
+- **What would firm it up.** Measure the share of the BIB track loss that comes from the
+  innermost layer, from MAIA's reconstruction with that layer's hits removed from the BIB
+  overlay. Measure the density at a moved layer with the re-simulation above, ≈ 0.06 node-hours
+  per geometry.
 
 ## What a real optimisation would need (estimates)
 
-| Item | Needed for | Cost estimate | Basis / source |
-|---|---|---|---|
-| Re-simulate the stored BIB primaries in the changed geometry (beam pipe and nozzle unchanged) | occupancy and fake hits at a moved layer | ≈ 13 ms per neutron, < 1 ms per γ or e±. One file (77k n + 51k γ) ≈ 17 CPU-min; one BX (3334 files) ≈ 950 CPU-h. ≈ 200 files per geometry (8 % stat. at VXD 0) ≈ 60 CPU-h, or < 3 CPU-h without neutrons (no in-window VXD hits from neutron primaries). | **Our timing**, ddsim FTFP_BERT_HP on the login node: 200 n, 500 γ, 200 e± from one file, on top of 60 s start-up. Larger timing runs were not allowed on the login node, so this is order-of-magnitude only. |
-| New FLUKA BIB | any change to the beam pipe or nozzle | ≈ 10⁷ HS23·h per BX (134 s per decayed muon, O(10⁷) decays), ≈ 5×10³ Perlmutter node-hours. The existing ~10 % of a BX cost 10⁶ HS23·h. | arXiv:2609.12054 §1, §2.1 and fn. 1 (1.9×10³ HS23·h per node-hour). MAIA paper: "several weeks", up to 50 GB per BX |
-| IPP sample for MAIA (5 T) | innermost layers, the steepest radial term | not estimated | no public sample (OSDF listing) |
-| Digitisation with full BIB overlay, per signal event | reconstruction with overlay | ≈ 10 CPU-min and 1 GB per event for digitisation alone. Reading 3334 files ≈ 53 GB per event. | MuColl wiki, Fermilab 2024 BIB tutorial ("roughly 10 minutes per event"; older software and BIB samples, hardware not stated). File sizes: our OSDF listing |
-| Tracking with full BIB | tagger inputs with fakes | CKF in ACTS is required: conformal tracking "takes weeks" per event. No verified per-event CKF time found. | arXiv:2203.07964 §5 |
-| Full sim + digi + reco of physics samples | σ(μ) with BIB per design point | ≥ 10 CPU-min per event from digitisation alone. 5 samples × 10⁴ events ≈ 8×10³ CPU-h per design point, about 600 × the fast chain (14.6 CPU-h), before tracking and Geant4. | derived from the two rows above |
+Node-hours assume one single-threaded process per physical core, 128 per Perlmutter CPU node.
+
+| Item | Needed for | Cost estimate | Node-hours | Basis / source |
+|---|---|---|---|---|
+| Re-simulate the stored BIB primaries in the changed geometry (beam pipe and nozzle unchanged) | occupancy and fake hits at a moved layer | ≈ 13 ms per neutron, < 1 ms per γ or e±. One file (77k n + 51k γ) ≈ 17 CPU-min; one BX (3334 files) ≈ 950 CPU-h. ≈ 200 files per geometry (8 % stat. at VXD 0) ≈ 60 CPU-h. **With the time prefilter** ≈ 7 CPU-h; < 3 CPU-h without neutrons. | 200 files: ≈ 0.45, **≈ 0.06 with the prefilter**; one BX ≈ 7.4 | **Our timing**, ddsim FTFP_BERT_HP on the login node: 200 n, 500 γ, 200 e± from one file, on top of 60 s start-up. Larger timing runs were not allowed on the login node, so this is order-of-magnitude only. |
+| New FLUKA BIB | any change to the beam pipe or nozzle | ≈ 10⁷ HS23·h per BX (134 s per decayed muon, O(10⁷) decays). The existing ~10 % of a BX cost 10⁶ HS23·h. | ≈ 5×10³ per BX | arXiv:2609.12054 §1, §2.1 and fn. 1 (1.9×10³ HS23·h per node-hour). MAIA paper: "several weeks", up to 50 GB per BX |
+| IPP sample for MAIA (5 T) | innermost layers, the steepest radial term | not estimated | not estimated | no public sample (OSDF listing) |
+| Digitisation with full BIB overlay, per signal event | reconstruction with overlay | ≈ 10 CPU-min and 1 GB per event for digitisation alone. Reading 3334 files ≈ 53 GB per event. | ≈ 1.3×10⁻³ per event | MuColl wiki, Fermilab 2024 BIB tutorial ("roughly 10 minutes per event"; older software and BIB samples, hardware not stated). File sizes: our OSDF listing |
+| Tracking with full BIB | tagger inputs with fakes | CKF in ACTS is required: conformal tracking "takes weeks" per event. No verified per-event CKF time found. | not estimated | arXiv:2203.07964 §5 |
+| Full sim + digi + reco of physics samples | σ(μ) with BIB per design point | ≥ 10 CPU-min per event from digitisation alone. 5 samples × 10⁴ events ≈ 8×10³ CPU-h per design point, about 600 × the fast chain (14.6 CPU-h), before tracking and Geant4. | **≈ 65 per design point**, ≈ 450 for a 7-point scan | derived from the two rows above |
+
+For comparison: the fast chain costs 0.057 node-hours per design point (measured, above).
 
 **Bottom line.** The fast chain is cheap and works, but without BIB it cannot rank inner radii,
-because σ(μ) stays flat. Ranking a radius needs occupancy, for which a re-simulation of the stored
-BIB primaries is affordable at tens of CPU-hours per geometry. It also needs IPP and the hit
-normalisation confirmed with the sample producers. A physics optimisation with full overlay costs
-about 10⁴ CPU-hours per point and is out of feasibility scope.
+because σ(μ) stays flat. With the BIB track-loss proxy (0.72 node-hours for 12 points) the
+ranking reverses: 40 mm beats 26 mm by 4–6 % in σ(μ_cc), on an assumed scaling of the loss with
+the innermost layer's hit density. Firming that up needs occupancy at moved layers. With the time prefilter, a
+re-simulation of the stored BIB primaries costs about 0.06 node-hours per geometry. It also needs
+IPP and the hit normalisation confirmed with the sample producers. A physics optimisation with
+full overlay costs at least about 65 node-hours per point and is out of feasibility scope.

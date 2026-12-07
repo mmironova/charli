@@ -143,6 +143,9 @@ def main() -> None:
     parser.add_argument("--n-events", type=int, default=100)
     parser.add_argument("--collider", default="fcc-ee", choices=("fcc-ee", "muon-collider"))
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--bib-proxy", default="", choices=("", "powerlaw", "flux"),
+                        help="muon collider only: beam-induced background track-loss proxy "
+                             "(detopt/colliders/muon_collider.py)")
     parser.add_argument(
         "--beyond-baseline",
         action="store_true",
@@ -155,6 +158,7 @@ def main() -> None:
         material_x0_percent=args.material_x0_percent,
         hit_resolution_um=args.hit_resolution_um,
         collider=args.collider,
+        bib_proxy=args.bib_proxy,
     )
     result = evaluate(
         design, args.n_events, args.seed, beyond_baseline=args.beyond_baseline

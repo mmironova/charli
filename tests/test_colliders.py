@@ -154,3 +154,84 @@ def test_delphes_reads_the_maia_geometry(tmp_path):
     assert reader.GetParam("TrackSmearing::Bz").GetDouble() == 5.0
     vxd0 = [l.split() for l in geo.splitlines() if l.strip().startswith("1 VXDB0 ")]
     assert [float(c[4]) for c in vxd0] == [0.03, 0.03205]
+
+
+# --- BIB proxy (muon collider) ---------------------------------------------------------------
+
+def test_bib_proxy_leaves_existing_designs_alone_and_names_its_own_runs():
+    plain = baseline("muon-collider")
+    assert plain.bib_proxy == "" and "bib_proxy" not in plain.to_dict()
+    proxied = [Design(**plain.parameters(), collider="muon-collider", bib_proxy=m)
+               for m in muon_collider.BIB_PROXIES]
+    assert len({plain.hash, *(d.hash for d in proxied)}) == 3
+    for d in proxied:
+        assert f"_bib-{d.bib_proxy}_" in d.run_name and Design(**d.to_dict()) == d
+
+
+def test_bib_proxy_is_muon_collider_only_and_known_models_only():
+    with pytest.raises(ValueError, match="muon-collider only"):
+        Design(13.7, 0.33, 3.0, bib_proxy="powerlaw")
+    with pytest.raises(ValueError, match="unknown bib_proxy"):
+        Design(30.0, 0.2127, 5.0, collider="muon-collider", bib_proxy="flat")
+
+
+def test_bib_density_ratio_is_one_at_the_baseline_and_follows_the_models():
+    for model in muon_collider.BIB_PROXIES:
+        assert muon_collider.bib_density_ratio(30.0, model) == pytest.approx(1.0)
+        assert muon_collider.bib_density_ratio(26.0, model) > 1 > muon_collider.bib_density_ratio(40.0, model)
+    assert muon_collider.bib_density_ratio(26.0, "powerlaw") == pytest.approx((26.165 / 30.165) ** -1.94)
+    assert 1.4757 < muon_collider.bib_density_ratio(26.0, "flux") < 1.6990  # between its 26 and 27 mm points
+    keep = muon_collider.bib_track_keep(30.0, "powerlaw")
+    assert keep["barrel"] == pytest.approx(96.3 / 99.6) and keep["endcap"] == pytest.approx(70.5 / 89.7)
+
+
+def _formula(card: str, module: str) -> str:
+    return re.search(r"module Efficiency " + module + r" \{.*?set EfficiencyFormula \{(.*?)\}",
+                     card, re.S).group(1)
+
+
+def test_bib_proxy_drops_smeared_tracks_and_keeps_every_other_random_number(tmp_path):
+    d = Design(26.0, 0.2127, 5.0, collider="muon-collider", bib_proxy="flux")
+    plain = render_card(Design(26.0, 0.2127, 5.0, collider="muon-collider"), None, tmp_path / "a.tcl").read_text()
+    card = render_card(d, None, tmp_path / "b.tcl").read_text()
+    keep = muon_collider.bib_track_keep(26.0, "flux")
+    loss = _formula(card, design_module.BIB_PROXY_MODULE)
+    assert f"({keep['barrel']:.9g})" in loss and f"({keep['endcap']:.9g})" in loss
+    assert "    TrackSmearing\n    BIBTrackLoss\n    DetoptReseedAfterBIB\n    ForwardMuonMomentumSmearing" in card
+    assert re.search(r"module Merger TrackMerger \{.*?add InputArray BIBTrackLoss/tracks", card, re.S)
+    # The reseed after the loss uses the tag TrackSmearing (TrackCovarianceCRN) uses after its tracks.
+    assert f"kAfterTracks = {design_module.BIB_PROXY_RESEED_TAG};" in (REPO / "delphes" / "DetoptCRN.cc").read_text()
+    # Nothing else changes: the same card once the proxy's lines are taken out.
+    stripped = card.split("\n# detopt BIB proxy")[0]
+    stripped = stripped.replace("    BIBTrackLoss\n    DetoptReseedAfterBIB\n", "").replace(
+        "BIBTrackLoss/tracks", "TrackSmearing/tracks")
+    assert stripped == plain
+    crn = simulate.crn_card(card)
+    assert "module TrackCovarianceCRN TrackSmearing {" in crn and "DetoptReseedEvent\n    ParticlePropagator" in crn
+
+
+@pytest.mark.skipif(shutil.which("DelphesHepMC3") is None, reason="needs the Key4hep container (./run.sh)")
+def test_delphes_evaluates_the_bib_proxy_efficiency(tmp_path):
+    import os
+
+    import ROOT
+    ROOT.gSystem.Load("libDelphes")
+    ROOT.gInterpreter.AddIncludePath(os.path.join(os.environ["DELPHES_DIR"], "include"))
+    ROOT.gInterpreter.Declare('#include "ExRootAnalysis/ExRootConfReader.h"')
+    ROOT.gInterpreter.Declare('#include "classes/DelphesFormula.h"')
+    d = Design(26.0, 0.2127, 5.0, collider="muon-collider", bib_proxy="powerlaw")
+    reader = ROOT.ExRootConfReader()
+    reader.ReadFile(str(render_card(d, None, tmp_path / "card.tcl")))
+    keep = muon_collider.bib_track_keep(26.0, "powerlaw")
+    formula = ROOT.DelphesFormula()
+    formula.Compile(str(reader.GetParam("BIBTrackLoss::EfficiencyFormula").GetString()))
+    import math
+
+    def energy(pt, theta_deg, m=muon_collider.PION_MASS_GEV):
+        p = pt / math.sin(math.radians(theta_deg))
+        return math.sqrt(p * p + m * m)
+    # The barrel is decided by the momentum's polar angle (40-140 deg), whatever eta says.
+    for theta, region in ((90, "barrel"), (41, "barrel"), (139, "barrel"), (39, "endcap"), (150, "endcap")):
+        for pt in (0.6, 5.0, 500.0):
+            assert formula.Eval(pt, 2.5, 0.0, energy(pt, theta)) == pytest.approx(keep[region]), (theta, pt)
+    assert reader.GetParam("DetoptReseedAfterBIB::Tag").GetInt() == -2
